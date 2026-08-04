@@ -36,6 +36,11 @@
         sendResponse({ ok: true, state: engine.snapshot() });
         return false;
 
+      case 'FBAI_CLOSE':
+        engine.shutdown('Fermé depuis la popup.');
+        sendResponse({ ok: true });
+        return false;
+
       case 'FBAI_DIAG':
         sendResponse({ ok: true, report: FBAI.diag.run() });
         return false;

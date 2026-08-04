@@ -55,6 +55,68 @@ FBAI.i18n = {
   INVITE_ARIA_PREFIX: ['inviter', 'invite'],
   INVITE_ARIA_HINT: ['aimer', 'like'],
 
+  /**
+   * Boutons d'action sous une publication. Ils ne doivent JAMAIS être cliqués :
+   * « J'aime » ferait aimer la publication au nom de la Page.
+   */
+  POST_ACTIONS: [
+    "j'aime",
+    'j’aime',
+    'like',
+    'commenter',
+    'comment',
+    'partager',
+    'share',
+    'répondre',
+    'reply',
+  ],
+
+  /**
+   * Préfixes d'aria-label des boutons d'action, dé-accentués.
+   * « Réagir à cette publication : J'aime » → « reagir … ».
+   */
+  ACTION_LABEL_PREFIXES: [
+    'reagir',
+    'react',
+    "j'aime",
+    'j’aime',
+    'like',
+    'commenter',
+    'comment',
+    'ecrire un commentaire',
+    'write a comment',
+    'partager',
+    'share',
+    'envoyer',
+    'send',
+    'repondre',
+    'reply',
+  ],
+
+  /**
+   * Fragments d'aria-label désignant la CONSULTATION de la liste des réactions.
+   * Volontairement exempts du radical « reagi » seul, qui matcherait « réagir ».
+   */
+  VIEW_REACTIONS_HINTS: [
+    'voir qui',
+    'qui a reagi',
+    'ont reagi',
+    'personnes qui',
+    'reactions',
+    'see who',
+    'who reacted',
+    'people who reacted',
+    'view reactions',
+  ],
+
+  /** Noms des réactions, dé-accentués : servent à identifier leurs icônes. */
+  REACTION_NAMES: [
+    "j'aime", 'j’aime', 'jaime', 'like',
+    "j'adore", 'j’adore', 'adore', 'love',
+    'haha', 'wow', 'triste', 'sad', 'grrr', 'angry',
+    'solidarite', 'care', 'super', 'bravo',
+  ],
+
   /** Fermeture d'une boîte de dialogue. */
   CLOSE_ARIA: ['fermer', 'close'],
 

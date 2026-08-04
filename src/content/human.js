@@ -54,18 +54,54 @@ FBAI.human = (() => {
   /* Déplacement du curseur                                              */
   /* ------------------------------------------------------------------ */
 
-  function fire(type, x, y, Ctor = MouseEvent, extra = {}) {
-    const el = document.elementFromPoint(x, y) || document.body;
-    el.dispatchEvent(
-      new Ctor(type, {
-        bubbles: true,
-        cancelable: true,
-        view: window,
-        clientX: Math.round(x),
-        clientY: Math.round(y),
-        ...extra,
-      })
-    );
+  function build(type, x, y, Ctor, extra) {
+    const commun = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: Math.round(x),
+      clientY: Math.round(y),
+      screenX: Math.round(x),
+      screenY: Math.round(y),
+    };
+    // Un vrai pointeur porte un identifiant, un type et une pression. Des
+    // PointerEvent dépourvus de ces champs sont un signal d'automatisation
+    // aussi net qu'une cadence régulière.
+    const pointeur =
+      Ctor === PointerEvent
+        ? {
+            pointerId: 1,
+            pointerType: 'mouse',
+            isPrimary: true,
+            width: 1,
+            height: 1,
+            pressure: type === 'pointerdown' ? 0.5 : 0,
+          }
+        : {};
+    return new Ctor(type, { ...commun, ...pointeur, ...extra });
+  }
+
+  /**
+   * Émet un évènement de déplacement sur l'élément survolé à ces coordonnées.
+   * Réservé à la trajectoire : le curseur passe réellement au-dessus de ce
+   * qu'il croise.
+   */
+  function fireAtPoint(type, x, y, Ctor = MouseEvent, extra = {}) {
+    const el = document.elementFromPoint(x, y);
+    if (el) el.dispatchEvent(build(type, x, y, Ctor, extra));
+  }
+
+  /**
+   * Émet un évènement SUR une cible précise, avec des coordonnées réalistes.
+   *
+   * C'est indispensable pour le clic : passer par elementFromPoint ferait
+   * atterrir l'évènement sur ce qui se trouve à ces pixels — le panneau de
+   * l'extension, un calque de Facebook, ou rien du tout si la page a défilé
+   * entre-temps. La cible, elle, ne change pas.
+   */
+  function fireOn(el, type, x, y, Ctor = MouseEvent, extra = {}) {
+    el.dispatchEvent(build(type, x, y, Ctor, extra));
   }
 
   /**
@@ -86,7 +122,13 @@ FBAI.human = (() => {
       const u = 1 - t;
       const px = u * u * from.x + 2 * u * t * cx + t * t * x;
       const py = u * u * from.y + 2 * u * t * cy + t * t * y;
-      fire('mousemove', px, py);
+      // Le point de contrôle aléatoire peut faire sortir la courbe de l'écran,
+      // où elementFromPoint ne renvoie plus rien : on borne au viewport.
+      fireAtPoint(
+        'mousemove',
+        Math.min(window.innerWidth - 1, Math.max(0, px)),
+        Math.min(window.innerHeight - 1, Math.max(0, py))
+      );
       await sleep(randInt(8, 30));
     }
 
@@ -111,25 +153,59 @@ FBAI.human = (() => {
     if (!el || !el.isConnected) return false;
 
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    await sleep(randInt(280, 700));
+    await settleScroll();
 
+    // Le curseur s'approche d'abord d'un point calculé sur la position
+    // actuelle, puis on recalcule juste avant d'appuyer : entre les deux, la
+    // trajectoire a pris jusqu'à 600 ms et la page a pu bouger.
+    const approche = aimAt(el);
+    await moveTo(approche.x, approche.y);
+    await sleep(randInt(70, 260)); // temps de viser
+
+    if (!el.isConnected) return false;
     const { x, y } = aimAt(el);
-    await moveTo(x, y);
-    await sleep(randInt(70, 260)); // temps de viser avant d'appuyer
+    pointer = { x, y };
 
-    const opts = { button: 0, buttons: 1 };
-    fire('pointerover', x, y, PointerEvent);
-    fire('mouseover', x, y);
-    fire('pointerdown', x, y, PointerEvent, opts);
-    fire('mousedown', x, y, MouseEvent, opts);
+    const enfonce = { button: 0, buttons: 1 };
+    const relache = { button: 0, buttons: 0 };
+
+    fireOn(el, 'pointerover', x, y, PointerEvent);
+    fireOn(el, 'mouseover', x, y);
+    fireOn(el, 'pointerdown', x, y, PointerEvent, enfonce);
+    fireOn(el, 'mousedown', x, y, MouseEvent, enfonce);
 
     await sleep(randInt(45, 140)); // durée d'appui sur le bouton
 
-    fire('pointerup', x, y, PointerEvent, { button: 0, buttons: 0 });
-    fire('mouseup', x, y, MouseEvent, { button: 0, buttons: 0 });
-    fire('click', x, y, MouseEvent, { button: 0, buttons: 0, detail: 1 });
+    fireOn(el, 'pointerup', x, y, PointerEvent, relache);
+    fireOn(el, 'mouseup', x, y, MouseEvent, relache);
+    fireOn(el, 'click', x, y, MouseEvent, { ...relache, detail: 1 });
 
-    return true;
+    // Le clic a bien été émis sur la cible ; on signale en plus si un autre
+    // élément la recouvrait à ces coordonnées, ce qui trahit un calque.
+    const dessus = document.elementFromPoint(x, y);
+    return { emis: true, recouvert: !!dessus && !el.contains(dessus) && dessus !== el };
+  }
+
+  /**
+   * Attend la fin d'un défilement animé.
+   *
+   * scrollIntoView({ behavior: 'smooth' }) rend la main immédiatement mais
+   * l'animation se poursuit. Mesurer un rectangle pendant ce temps donne des
+   * coordonnées périmées, et le clic part à côté. On attend donc que la
+   * position se stabilise, avec une borne pour ne jamais rester coincé.
+   */
+  async function settleScroll(maxMs = 1500) {
+    let dernier = null;
+    let stables = 0;
+    const limite = Date.now() + maxMs;
+
+    while (Date.now() < limite && stables < 2) {
+      const y = window.scrollY;
+      stables = y === dernier ? stables + 1 : 0;
+      dernier = y;
+      await sleep(60);
+    }
+    await sleep(randInt(120, 400));
   }
 
   /** Survol seul, sans clic (cartes de profil). */
@@ -137,9 +213,9 @@ FBAI.human = (() => {
     if (!el || !el.isConnected) return;
     const { x, y } = aimAt(el);
     await moveTo(x, y);
-    fire('pointerover', x, y, PointerEvent);
-    fire('mouseover', x, y);
-    fire('mousemove', x + rand(-3, 3), y + rand(-3, 3));
+    fireOn(el, 'pointerover', x, y, PointerEvent);
+    fireOn(el, 'mouseover', x, y);
+    fireOn(el, 'mousemove', x + rand(-3, 3), y + rand(-3, 3));
   }
 
   /** Léger mouvement de curseur sans but : un humain ne fige jamais sa souris. */

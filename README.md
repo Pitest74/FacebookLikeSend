@@ -38,7 +38,7 @@ Pour chaque publication, l'extension ouvre la liste des personnes qui ont réagi
 clique « Inviter » sur chaque ligne, fait défiler pour charger la suite, puis passe
 à la publication suivante. S'il y a 60 réactions, elle envoie les 60 invitations.
 
-## Si l'extension n'envoie aucune invitation
+## Si l'extension n'envoie aucune invitation, ou n'ouvre aucune fenêtre
 
 Le compteur reste à 0 alors que des publications défilent ? Clique **Diagnostic**
 dans la popup : un rapport s'affiche sur la page, listant ce que l'extension voit
@@ -50,15 +50,35 @@ Pour le rapport le plus utile, ouvre d'abord **manuellement** la liste des
 réactions d'une publication, puis lance le diagnostic. Le bouton « Copier » met
 tout le rapport dans le presse-papier.
 
-Les deux causes les plus fréquentes :
+Le panneau annonce désormais explicitement l'échec d'ouverture — « Le compteur
+n'a rien ouvert (essai 1/3) » — au lieu de passer silencieusement à la
+publication suivante. L'extension essaie jusqu'à trois éléments par publication
+avant d'abandonner.
 
-- **Un volet latéral était ouvert.** Facebook déclare le panneau des notifications
-  et celui de Messenger en `role="dialog"`, exactement comme la liste des
-  réactions. Ferme-les avant de lancer.
+Les causes les plus fréquentes :
+
+- **Un volet latéral était ouvert.** Facebook déclare le panneau des
+  notifications et celui de Messenger en `role="dialog"`, exactement comme la
+  liste des réactions. Ferme-les avant de lancer.
 - **Facebook n'affiche pas de bouton « Inviter »** pour ces personnes : elles
   aiment déjà la Page, ont déjà été invitées, ou leurs paramètres l'interdisent.
-  Le diagnostic le montre : la fenêtre est bien trouvée, mais aucun bouton n'est
+  Le diagnostic le montre : la fenêtre est trouvée, mais aucun bouton n'est
   reconnu et les libellés listés ne contiennent aucun « Inviter ».
+- **Le balisage de ta Page diffère.** Le rapport de diagnostic donne le libellé
+  exact de chaque élément : c'est ce qu'il faut pour ajuster
+  `src/content/i18n.js`.
+
+## Fermer
+
+Trois façons d'arrêter, toutes équivalentes :
+
+- la **croix** en haut du panneau flottant ;
+- le bouton **Arrêter**, qui devient **Fermer** une fois l'exécution terminée ;
+- **Fermer le panneau sur la page**, depuis la popup.
+
+Dans tous les cas l'automatisation s'arrête et le panneau disparaît du DOM :
+rien ne continue en arrière-plan. Quitter ou recharger l'onglet coupe également
+le moteur.
 
 ## Réglages
 
@@ -161,6 +181,8 @@ src/content/
   main.js                  Point d'entrée, messagerie
 tests/dom.test.js          Tests jsdom du repérage DOM
 tests/quota.test.js        Tests des plafonds glissants et du rythme
+tests/e2e.test.js          Test de bout en bout dans un vrai Chromium
+tests/fixtures/            Réplique du DOM d'une Page Facebook
 ```
 
 ### Si Facebook change son interface
@@ -178,9 +200,28 @@ les accents ferait recliquer les invitations déjà envoyées.
 ## Tests
 
 ```bash
-npm install   # jsdom uniquement
-npm test
+npm install
+npm test        # jsdom : repérage DOM, plafonds, rythme
+npm run e2e     # Chromium réel : parcours complet
 ```
+
+### Pourquoi un test en navigateur réel
+
+jsdom ne calcule ni géométrie ni superposition. Il ne peut donc pas voir qu'un
+clic part sur les mauvaises coordonnées, qu'un panneau recouvre sa cible, ou
+qu'un défilement animé fausse un rectangle. `tests/e2e.test.js` charge le vrai
+code des content scripts dans un Chromium réel, sur une réplique du DOM d'une
+Page Facebook reconstituée à partir de captures : compteur de réactions avec et
+sans `aria-label`, fenêtre avec boutons « Inviter » et « Suivi(e) », liste
+chargée progressivement au défilement, volet de notifications en `role="dialog"`,
+et un bouton « J'aime » dont l'`aria-label` contient « Réagir ».
+
+Ce dernier piège est celui qui a mis au jour le défaut le plus grave de la
+v1.2.0 : dé-accentué, « réagir » donne « reagir », qui contient « reagi » — le
+fragment servant à repérer le compteur de réactions. L'extension cliquait donc
+« J'aime » et aimait les publications au nom de la Page, sans jamais ouvrir la
+moindre fenêtre. Le test l'a détecté immédiatement ; aucun test jsdom ne
+l'aurait pu.
 
 50 tests. Ils vérifient sur du vrai DOM que « Inviter » et « Invite » sont cliqués,
 que « Invité », « Invited », « Invitation envoyée », « Suivi(e) » et « Aime déjà » ne le sont

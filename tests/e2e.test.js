@@ -1,0 +1,387 @@
+/**
+ * Test de bout en bout dans un vrai Chromium.
+ *
+ * Charge le code réel des content scripts dans une réplique du DOM de Facebook
+ * (tests/fixtures/facebook-page.html) et fait tourner le moteur.
+ *
+ * Ce que ce test attrape et que jsdom ne peut pas attraper : la géométrie
+ * réelle des éléments, document.elementFromPoint, le défilement animé, la
+ * superposition du HUD, et le fait qu'un évènement émis sur les mauvaises
+ * coordonnées n'atteint jamais sa cible.
+ *
+ * Usage : node tests/e2e.test.js [--headed] [--slow]
+ */
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const ROOT = path.join(__dirname, '..');
+const SRC = path.join(ROOT, 'src', 'content');
+const FIXTURE = 'file://' + path.join(__dirname, 'fixtures', 'facebook-page.html');
+
+// Chromium fourni par l'environnement ; Playwright en attend une autre révision.
+const CHROME = process.env.CHROME_PATH || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+
+const SCRIPTS = [
+  'utils.js',
+  'human.js',
+  'i18n.js',
+  'dom.js',
+  'store.js',
+  'hud.js',
+  'diag.js',
+  'engine.js',
+];
+
+/** Faux API chrome.* : stockage en mémoire, messagerie inerte. */
+const CHROME_STUB = `
+  (() => {
+    const memoire = {};
+    const zone = () => ({
+      get: async (cle) => {
+        const cles = Array.isArray(cle) ? cle : [cle];
+        const out = {};
+        cles.forEach((k) => { if (k in memoire) out[k] = memoire[k]; });
+        return out;
+      },
+      set: async (obj) => { Object.assign(memoire, obj); },
+      remove: async (cles) => { [].concat(cles).forEach((k) => delete memoire[k]); },
+    });
+    window.chrome = {
+      storage: { local: zone(), sync: zone() },
+      runtime: {
+        sendMessage: async () => {},
+        onMessage: { addListener: () => {} },
+        getManifest: () => ({ version: 'test' }),
+      },
+    };
+    window.__MEMOIRE = memoire;
+  })();
+`;
+
+/* ------------------------------------------------------------------ */
+
+let failures = 0;
+const check = (nom, obtenu, attendu) => {
+  const ok = JSON.stringify(obtenu) === JSON.stringify(attendu);
+  if (!ok) failures++;
+  console.log(
+    `${ok ? 'ok  ' : 'FAIL'}  ${nom} -> ${JSON.stringify(obtenu)} (attendu ${JSON.stringify(attendu)})`
+  );
+};
+const checkTrue = (nom, obtenu) => check(nom, !!obtenu, true);
+
+/* ------------------------------------------------------------------ */
+
+async function preparerPage(browser) {
+  const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+
+  page.on('pageerror', (err) => {
+    failures++;
+    console.log(`FAIL  erreur JS dans la page : ${err.message}`);
+  });
+
+  await page.goto(FIXTURE);
+  await page.addScriptTag({ content: CHROME_STUB });
+  await page.addStyleTag({ content: fs.readFileSync(path.join(SRC, 'hud.css'), 'utf8') });
+
+  for (const f of SCRIPTS) {
+    await page.addScriptTag({ content: fs.readFileSync(path.join(SRC, f), 'utf8') });
+  }
+  return page;
+}
+
+/** Réglages rapides : on teste la logique, pas la durée des pauses. */
+const CONFIG_RAPIDE = {
+  maxPosts: 10,
+  maxInvites: 50,
+  hourlyCap: 0,
+  dailyCap: 0,
+  delayMin: 1,
+  delayMax: 30,
+  batchSize: 0,
+  batchPauseMin: 0,
+  batchPauseMax: 0,
+  skipAlreadyInvited: true,
+  stopOnBlock: true,
+  includeCommenters: false,
+};
+
+async function main() {
+  const browser = await chromium.launch({
+    executablePath: CHROME,
+    headless: !process.argv.includes('--headed'),
+  });
+
+  /* === 1. Repérage : mesure des boutons et des fenêtres ============ */
+
+  console.log('--- Repérage des éléments ---');
+  {
+    const page = await preparerPage(browser);
+
+    const reperes = await page.evaluate(() => {
+      const D = window.FBAI.dom;
+      const posts = D.findPosts();
+      return {
+        nbPosts: posts.length,
+        boutons: posts.map((p) => {
+          const b = D.findReactionsButton(p);
+          if (!b) return null;
+          // elementFromPoint ne répond que dans le viewport : on amène l'élément
+          // à l'écran, exactement comme le fait le moteur avant de cliquer.
+          b.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = b.getBoundingClientRect();
+          return {
+            post: p.dataset.testid,
+            texte: (b.innerText || '').replace(/\s+/g, ' ').trim(),
+            aria: b.getAttribute('aria-label'),
+            // Le point que viserait un clic est-il bien sur le bouton ?
+            cibleAuCentre: (() => {
+              const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return el ? (el.closest('[data-role="ouvrir-reactions"]') ? 'compteur' : el.tagName) : null;
+            })(),
+          };
+        }),
+        dialoguesOuverts: D.listDialogs().length,
+      };
+    });
+
+    check('publications détectées', reperes.nbPosts, 4);
+    check('compteur trouvé sur la publication à 435 réactions',
+      reperes.boutons[0] && reperes.boutons[0].texte, '435');
+    check('compteur trouvé sur la publication à 4 réactions',
+      reperes.boutons[1] && reperes.boutons[1].texte, '4');
+    check('publication sans réaction : aucun bouton', reperes.boutons[3], null);
+    check('le volet de notifications compte comme dialogue', reperes.dialoguesOuverts, 1);
+
+    // Le point visé doit tomber sur le compteur, pas sur autre chose.
+    reperes.boutons.slice(0, 3).forEach((b, i) => {
+      checkTrue(`point de clic sur le compteur (publication ${i + 1})`,
+        b && b.cibleAuCentre === 'compteur');
+    });
+
+    // Aucun bouton repéré ne doit être le bouton « J'aime ».
+    reperes.boutons.filter(Boolean).forEach((b, i) => {
+      checkTrue(`le bouton repéré n’est pas « J’aime » (publication ${i + 1})`,
+        !(b.aria || '').startsWith('Réagir'));
+    });
+
+    await page.close();
+  }
+
+  /* === 2. Un clic simulé ouvre-t-il réellement la fenêtre ? ======== */
+
+  console.log('\n--- Clic simulé sur le compteur ---');
+  {
+    const page = await preparerPage(browser);
+
+    const resultat = await page.evaluate(async () => {
+      const D = window.FBAI.dom;
+      const H = window.FBAI.human;
+      const post = D.findPosts()[0];
+      const bouton = D.findReactionsButton(post);
+      const avant = new Set(D.listDialogs());
+
+      await H.click(bouton);
+      await new Promise((r) => setTimeout(r, 1200));
+
+      const nouvelle = D.findNewDialog(avant);
+      return {
+        modaleOuverte: window.__OUVERTURES_MODALE.length,
+        nouvelleDetectee: !!nouvelle,
+        estListeDePersonnes: nouvelle ? D.looksLikePeopleList(nouvelle) : false,
+        boutonsInviter: nouvelle ? D.findInviteButtons(nouvelle).length : 0,
+        clicsJaimeParasites: window.__CLICS_JAIME.length,
+      };
+    });
+
+    check('le clic simulé ouvre la fenêtre', resultat.modaleOuverte, 1);
+    checkTrue('la nouvelle fenêtre est détectée', resultat.nouvelleDetectee);
+    checkTrue('reconnue comme liste de personnes', resultat.estListeDePersonnes);
+    check('boutons « Inviter » actionnables trouvés', resultat.boutonsInviter, 5);
+    check('aucun clic parasite sur « J’aime »', resultat.clicsJaimeParasites, 0);
+
+    await page.close();
+  }
+
+  /* === 3. Exécution complète du moteur ============================ */
+
+  console.log('\n--- Exécution complète ---');
+  {
+    const page = await preparerPage(browser);
+
+    const bilan = await page.evaluate(async (config) => {
+      const etat = await window.FBAI.engine.run(config);
+      return {
+        invitations: etat.invites,
+        publications: etat.posts,
+        echecs: etat.failed,
+        erreur: etat.error,
+        envoyees: window.__INVITATIONS_ENVOYEES,
+        ouvertures: window.__OUVERTURES_MODALE,
+        clicsJaime: window.__CLICS_JAIME,
+        modalesRestantes: document.querySelectorAll('.backdrop').length,
+        memoire: (window.__MEMOIRE.invitedProfiles || []).length,
+        historique: (window.__MEMOIRE.inviteHistory || []).length,
+      };
+    }, CONFIG_RAPIDE);
+
+    // 5 invitables sur la publication à 435 (dont 2 chargés au défilement… voir
+    // ci-dessous), 2 sur celle à 4 réactions, 0 sur celle entièrement grisée.
+    // Publication à 435 réactions : 5 invitables visibles + 3 chargés au
+    // défilement = 8. Les 2 invitables de la publication à 4 réactions
+    // (Véronique Brandini, Marcel Burlet) sont les MÊMES personnes : l'anti-
+    // doublon les écarte. Le total attendu est donc 8, pas 10.
+    check('toutes les personnes invitables, chargement progressif compris',
+      bilan.invitations, 8);
+    check('personnes chargées au défilement bien invitées',
+      ['Claire Dumont', 'Nadia Lefevre', 'Hugo Marchand'].filter((n) => bilan.envoyees.includes(n)),
+      ['Claire Dumont', 'Nadia Lefevre', 'Hugo Marchand']);
+    check('doublons entre deux publications écartés',
+      bilan.envoyees.filter((n) => n === 'Véronique Brandini').length, 1);
+    check('les 3 publications avec réactions ont été ouvertes',
+      bilan.ouvertures, ['post-435', 'post-4', 'post-tout-grise']);
+    check('aucun clic sur « J’aime »', bilan.clicsJaime, []);
+    check('aucune fenêtre laissée ouverte', bilan.modalesRestantes, 0);
+    check('aucun échec de confirmation', bilan.echecs, 0);
+
+    // Personne de déjà grisé ne doit avoir été invité.
+    const interdits = ['Catherine Coeurdevey', 'Guillaume Bovet', 'Anne Girard', 'Yves Rolland'];
+    check('aucune personne déjà suivie ou invitée n’a été recliquée',
+      bilan.envoyees.filter((n) => interdits.includes(n)), []);
+
+    // Chaque personne ne doit apparaître qu'une fois.
+    const doublons = bilan.envoyees.filter((n, i) => bilan.envoyees.indexOf(n) !== i);
+    check('aucun doublon dans la même session', doublons, []);
+
+    check('mémoire des profils alimentée', bilan.memoire, bilan.invitations);
+    check('historique des envois alimenté', bilan.historique, bilan.invitations);
+
+    console.log(`      → ${bilan.invitations} invitation(s) : ${bilan.envoyees.join(', ')}`);
+
+    await page.close();
+  }
+
+  /* === 4. Anti-doublon d'une session à l'autre ===================== */
+
+  console.log('\n--- Anti-doublon entre deux sessions ---');
+  {
+    const page = await preparerPage(browser);
+
+    const deux = await page.evaluate(async (config) => {
+      // Première session.
+      const un = await window.FBAI.engine.run(config);
+      const apresUn = window.__INVITATIONS_ENVOYEES.slice();
+
+      // On remet la page dans son état initial mais on GARDE le stockage :
+      // c'est exactement ce qui se passe au rechargement de Facebook.
+      document.querySelectorAll('.backdrop').forEach((n) => n.remove());
+      window.__INVITATIONS_ENVOYEES = [];
+      window.__OUVERTURES_MODALE = [];
+      document.querySelectorAll('[data-fbai-key]').forEach((n) => {
+        delete n.dataset.fbaiKey;
+      });
+
+      const deuxieme = await window.FBAI.engine.run(config);
+      return {
+        session1: un.invites,
+        session2: deuxieme.invites,
+        ignores2: deuxieme.skipped,
+        envoyees1: apresUn,
+        envoyees2: window.__INVITATIONS_ENVOYEES,
+      };
+    }, CONFIG_RAPIDE);
+
+    checkTrue('la première session envoie des invitations', deux.session1 > 0);
+    // Les boutons sont restés « Invité » dans le DOM : rien ne doit repartir.
+    check('la seconde session n’envoie aucun doublon', deux.envoyees2, []);
+    check('compteur de la seconde session à zéro', deux.session2, 0);
+
+    await page.close();
+  }
+
+  /* === 5. Blocage Facebook : arrêt immédiat ======================== */
+
+  console.log('\n--- Détection de blocage ---');
+  {
+    const page = await preparerPage(browser);
+
+    const blocage = await page.evaluate(async (config) => {
+      // On fait apparaître le message de blocage après la première invitation.
+      const original = window.__INVITATIONS_ENVOYEES;
+      const piege = [];
+      Object.defineProperty(window, '__INVITATIONS_ENVOYEES', {
+        get: () => piege,
+        configurable: true,
+      });
+      const observateur = setInterval(() => {
+        if (piege.length >= 1) {
+          clearInterval(observateur);
+          const alerte = document.createElement('div');
+          alerte.setAttribute('role', 'alert');
+          alerte.textContent = 'Vous allez trop vite, réessayez plus tard';
+          document.body.appendChild(alerte);
+        }
+      }, 20);
+
+      const etat = await window.FBAI.engine.run(config);
+      clearInterval(observateur);
+      return { invitations: etat.invites, erreur: etat.erreur || etat.error, total: original.length };
+    }, CONFIG_RAPIDE);
+
+    checkTrue('le moteur s’arrête sur message de blocage',
+      /bloc/i.test(blocage.erreur || ''));
+    checkTrue('l’arrêt intervient tôt', blocage.invitations <= 3);
+    console.log(`      → arrêté après ${blocage.invitations} invitation(s) : ${blocage.erreur}`);
+
+    await page.close();
+  }
+
+  /* === 6. Fermeture : tout doit s'arrêter et disparaître ========== */
+
+  console.log('\n--- Fermeture du panneau ---');
+  {
+    const page = await preparerPage(browser);
+
+    const fermeture = await page.evaluate(async (config) => {
+      const engine = window.FBAI.engine;
+      // On lance sans attendre : la boucle tourne pendant qu'on ferme.
+      const course = engine.run({ ...config, delayMin: 300, delayMax: 600 });
+      await new Promise((r) => setTimeout(r, 700));
+
+      const panneauPendant = !!document.getElementById('fbai-hud');
+      const tournait = engine.snapshot().running;
+
+      // Clic réel sur la croix du panneau, comme le ferait l'utilisateur.
+      document.querySelector('#fbai-hud .fbai-close').click();
+      await course;
+      await new Promise((r) => setTimeout(r, 400));
+
+      return {
+        panneauPendant,
+        tournait,
+        panneauApres: !!document.getElementById('fbai-hud'),
+        tourneEncore: engine.snapshot().running,
+        modalesRestantes: document.querySelectorAll('.backdrop').length,
+      };
+    }, CONFIG_RAPIDE);
+
+    checkTrue('le panneau est présent pendant l’exécution', fermeture.panneauPendant);
+    checkTrue('le moteur tournait bien', fermeture.tournait);
+    check('le panneau disparaît du DOM après la croix', fermeture.panneauApres, false);
+    check('le moteur est arrêté', fermeture.tourneEncore, false);
+    check('aucune fenêtre Facebook laissée ouverte', fermeture.modalesRestantes, 0);
+
+    await page.close();
+  }
+
+  await browser.close();
+
+  console.log(failures === 0 ? '\nTous les tests passent.' : `\n${failures} échec(s).`);
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

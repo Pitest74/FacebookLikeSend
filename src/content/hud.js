@@ -8,7 +8,7 @@ window.FBAI = window.FBAI || {};
 FBAI.hud = (() => {
   let root = null;
   let els = {};
-  let handlers = { onStop: () => {}, onPause: () => {} };
+  let handlers = { onStop: () => {}, onPause: () => {}, onClose: () => {} };
 
   function build() {
     if (root) return;
@@ -18,6 +18,7 @@ FBAI.hud = (() => {
       <div class="fbai-head">
         <div class="fbai-dot"></div>
         <div class="fbai-title">FB Auto Invite</div>
+        <button type="button" class="fbai-close" aria-label="Fermer FB Auto Invite">&times;</button>
       </div>
       <div class="fbai-body">
         <div class="fbai-stats">
@@ -42,10 +43,14 @@ FBAI.hud = (() => {
       phase: root.querySelector('.fbai-phase'),
       pause: root.querySelector('.fbai-pause'),
       stop: root.querySelector('.fbai-stop'),
+      close: root.querySelector('.fbai-close'),
     };
 
     els.stop.addEventListener('click', () => handlers.onStop());
     els.pause.addEventListener('click', () => handlers.onPause());
+    // La croix arrête l'automatisation ET retire le panneau : fermer la
+    // fenêtre doit tout fermer, pas laisser le moteur tourner en fond.
+    els.close.addEventListener('click', () => handlers.onClose());
     makeDraggable(root, root.querySelector('.fbai-head'));
   }
 
@@ -67,6 +72,9 @@ FBAI.hud = (() => {
     };
 
     grip.addEventListener('mousedown', (e) => {
+      // Les évènements simulés par l'extension ne doivent jamais armer le
+      // glissement du panneau : seuls les vrais gestes de l'utilisateur comptent.
+      if (!e.isTrusted) return;
       const rect = panel.getBoundingClientRect();
       startX = e.clientX;
       startY = e.clientY;
@@ -88,6 +96,16 @@ FBAI.hud = (() => {
     if (root) root.hidden = true;
   }
 
+  /** Retire complètement le panneau du DOM. */
+  function destroy() {
+    document.getElementById('fbai-diag')?.remove();
+    if (root) {
+      root.remove();
+      root = null;
+      els = {};
+    }
+  }
+
   function update(state) {
     if (!root) return;
     els.invites.textContent = state.invites ?? 0;
@@ -95,9 +113,13 @@ FBAI.hud = (() => {
     els.skipped.textContent = state.skipped ?? 0;
     if (state.phase) els.phase.textContent = state.phase;
     els.pause.textContent = state.paused ? 'Reprendre' : 'Pause';
+    // Une fois l'exécution terminée, « Arrêter » n'a plus de sens : le bouton
+    // devient le moyen de refermer le panneau.
+    els.stop.textContent = state.running ? 'Arrêter' : 'Fermer';
+    els.pause.disabled = !state.running;
     root.classList.toggle('is-running', !!state.running && !state.paused);
     root.classList.toggle('is-error', !!state.error);
   }
 
-  return { show, hide, update };
+  return { show, hide, destroy, update };
 })();

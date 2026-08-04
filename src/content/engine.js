@@ -113,6 +113,18 @@ FBAI.engine = (() => {
     emit(state.paused ? 'En pause.' : 'Reprise…');
   }
 
+  /**
+   * Fermeture complète : on arrête le moteur ET on retire le panneau.
+   * Refermer la fenêtre doit tout arrêter — jamais laisser une boucle tourner
+   * en arrière-plan sur la page.
+   */
+  function shutdown(reason) {
+    stop(reason || 'Fermé.');
+    state.running = false;
+    state.paused = false;
+    FBAI.hud.destroy();
+  }
+
   /* ------------------------------------------------------------------ */
   /* Rythme et plafonds                                                  */
   /* ------------------------------------------------------------------ */
@@ -238,24 +250,25 @@ FBAI.engine = (() => {
    */
   async function inviteEveryoneIn(dialog) {
     const scroller = D.findScroller(dialog);
-    const canScroll = scroller !== dialog || scroller.scrollHeight > scroller.clientHeight + 40;
+    // Recalculé à chaque tour : une liste trop courte pour défiler au départ
+    // peut le devenir une fois de nouvelles lignes chargées.
+    const peutDefiler = () => scroller.scrollHeight > scroller.clientHeight + 40;
     let idleRounds = 0;
-    const maxIdle = canScroll ? 4 : 1;
 
-    while (!state.stopRequested && idleRounds < maxIdle && !quotaReached()) {
+    while (!state.stopRequested && idleRounds < (peutDefiler() ? 4 : 1) && !quotaReached()) {
       if (!(await checkpoint())) return;
       if (guardBlock()) return;
 
       const buttons = D.findInviteButtons(dialog);
 
       if (buttons.length === 0) {
-        if (!canScroll) {
+        if (!peutDefiler()) {
           emit('Personne de plus à inviter dans cette liste.');
           return;
         }
         const before = scroller.scrollTop;
         await H.scrollBy(scroller, scroller.clientHeight * 0.8);
-        emit(`Chargement de la suite de la liste… (${idleRounds + 1}/${maxIdle})`);
+        emit(`Chargement de la suite de la liste… (${idleRounds + 1}/4)`);
         await U.sleep(U.randInt(900, 1800));
         const grew = D.findInviteButtons(dialog).length > 0 || scroller.scrollTop > before;
         idleRounds = grew ? 0 : idleRounds + 1;
@@ -302,11 +315,18 @@ FBAI.engine = (() => {
   /* Traitement d'une publication                                        */
   /* ------------------------------------------------------------------ */
 
-  /** Ouvre la liste des réactions d'une publication et invite qui peut l'être. */
+  /**
+   * Ouvre la liste des réactions d'une publication et invite qui peut l'être.
+   *
+   * Facebook ne rend pas le compteur de réactions de la même façon partout.
+   * On essaie donc les candidats du plus sûr au plus incertain : si l'un
+   * n'ouvre aucune fenêtre, on passe au suivant au lieu d'abandonner la
+   * publication — c'est ce qui produisait « rien ne se passe ».
+   */
   async function processReactions(article) {
-    const button = D.findReactionsButton(article);
-    if (!button) {
-      emit('Publication sans réactions — publication suivante.');
+    const candidats = D.findReactionsCandidates(article);
+    if (!candidats.length) {
+      emit('Aucun compteur de réactions sur cette publication — suivante.');
       return false;
     }
 
@@ -316,34 +336,50 @@ FBAI.engine = (() => {
     await U.sleep(U.randInt(1200, 3200));
     await H.idleMove();
 
-    // On mémorise les modales déjà ouvertes AVANT le clic. Facebook déclare ses
-    // volets latéraux (notifications, messages) en role="dialog" : sans ce
-    // repère, on prendrait le volet des notifications pour la liste des
-    // réactions, et on n'y trouverait évidemment aucun bouton « Inviter ».
-    const before = new Set(D.listDialogs());
-    await H.click(button);
+    for (let i = 0; i < Math.min(candidats.length, 3); i += 1) {
+      const bouton = candidats[i];
+      if (state.stopRequested) return false;
 
-    const dialog = await U.waitFor(() => D.findNewDialog(before), {
-      timeout: 8000,
-      interval: 250,
-    });
-    if (!dialog) {
-      emit('La fenêtre des réactions ne s’est pas ouverte — publication suivante.');
-      return false;
-    }
+      // Ceinture et bretelles : jamais un bouton d'action, jamais un lien.
+      if (D.isEngagementAction(bouton) || bouton.closest('a[href]')) continue;
 
-    await U.sleep(U.randInt(800, 1800)); // on parcourt la liste des yeux
+      // On mémorise les fenêtres déjà ouvertes AVANT le clic. Facebook déclare
+      // ses volets latéraux (notifications, messages) en role="dialog" : sans
+      // ce repère, on prendrait le volet des notifications pour la liste des
+      // réactions, et on n'y trouverait évidemment aucun « Inviter ».
+      const avant = new Set(D.listDialogs());
+      await H.click(bouton);
 
-    if (!D.looksLikePeopleList(dialog)) {
-      emit('La fenêtre ouverte n’est pas une liste de personnes — publication suivante.');
+      const dialog = await U.waitFor(() => D.findNewDialog(avant), {
+        timeout: 6000,
+        interval: 250,
+      });
+
+      if (!dialog) {
+        emit(
+          `Le compteur n’a rien ouvert (essai ${i + 1}/${Math.min(candidats.length, 3)}` +
+            ` — « ${U.text(bouton).slice(0, 20) || bouton.getAttribute('aria-label') || '?'} »).`
+        );
+        continue;
+      }
+
+      await U.sleep(U.randInt(800, 1800)); // on parcourt la liste des yeux
+
+      if (!D.looksLikePeopleList(dialog)) {
+        emit('La fenêtre ouverte n’est pas une liste de personnes — suivante.');
+        await closeDialog(dialog);
+        continue;
+      }
+
+      emit('Liste des réactions ouverte.');
+      await inviteEveryoneIn(dialog);
       await closeDialog(dialog);
-      return false;
+      return true;
     }
 
-    emit('Liste des réactions ouverte.');
-    await inviteEveryoneIn(dialog);
-    await closeDialog(dialog);
-    return true;
+    emit('Impossible d’ouvrir la liste des réactions — publication suivante.');
+    state.failed += 1;
+    return false;
   }
 
   /**
@@ -404,6 +440,24 @@ FBAI.engine = (() => {
   /* Boucle principale                                                   */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * Arrête tout si la page est quittée, rechargée ou masquée durablement.
+   * Sans cela, une navigation en cours de session laisserait la boucle
+   * s'exécuter sur un DOM qui n'existe plus.
+   */
+  let sortieArmee = false;
+  function armerSortieDePage() {
+    if (sortieArmee) return;
+    sortieArmee = true;
+    window.addEventListener(
+      'pagehide',
+      () => {
+        if (state.running) shutdown('Page quittée.');
+      },
+      { once: true }
+    );
+  }
+
   /** Fait défiler le fil pour charger des publications plus anciennes. */
   async function loadMorePosts(knownCount) {
     const before = document.documentElement.scrollHeight;
@@ -429,7 +483,13 @@ FBAI.engine = (() => {
       startedAt: Date.now(),
     });
 
-    FBAI.hud.show({ onStop: () => stop('Arrêt demandé.'), onPause: togglePause });
+    FBAI.hud.show({
+      // « Arrêter » pendant l'exécution ; le même bouton referme une fois fini.
+      onStop: () => (state.running ? stop('Arrêt demandé.') : shutdown()),
+      onPause: togglePause,
+      onClose: () => shutdown('Fermé par l’utilisateur.'),
+    });
+    armerSortieDePage();
     emit('Démarrage…');
 
     try {
@@ -503,5 +563,5 @@ FBAI.engine = (() => {
     return snapshot();
   }
 
-  return { run, stop, togglePause, snapshot, onUpdate, DEFAULTS };
+  return { run, stop, shutdown, togglePause, snapshot, onUpdate, DEFAULTS };
 })();

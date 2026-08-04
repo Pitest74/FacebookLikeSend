@@ -69,37 +69,112 @@ FBAI.dom = (() => {
   }
 
   /**
-   * Bouton qui ouvre la liste des personnes ayant réagi.
-   * Trois stratégies, de la plus explicite à la plus heuristique.
+   * Un élément est-il l'un des boutons d'action de la publication
+   * (« J'aime », « Commenter », « Partager ») ?
+   *
+   * Ce garde-fou est le plus important du fichier. Le bouton « J'aime » porte
+   * un aria-label du type « Réagir à cette publication : J'aime ». Une fois
+   * dé-accentué, « reagir » contient « reagi » — exactement le fragment qui
+   * servait à repérer le compteur de réactions. Sans cette exclusion,
+   * l'extension clique « J'aime » : elle aime la publication au nom de la Page
+   * et n'ouvre évidemment aucune liste.
    */
-  function findReactionsButton(article) {
-    // 1. aria-label explicite (« Voir qui a réagi à cette publication », etc.)
-    const labelled = Array.from(article.querySelectorAll('[aria-label]')).find((el) => {
-      const label = deburr((el.getAttribute('aria-label') || '').toLowerCase());
-      return (
-        (label.includes('reaction') || label.includes('reagi') || label.includes('reacted')) &&
-        isVisible(el)
-      );
-    });
-    const fromLabel = closestClickable(labelled);
-    if (fromLabel) return fromLabel;
+  function isEngagementAction(el) {
+    if (i18n.isExactly(text(el), i18n.POST_ACTIONS)) return true;
 
-    // 2. Les icônes de réaction (j'aime, j'adore…) : on remonte au bouton parent.
-    const icon = Array.from(
-      article.querySelectorAll('img[src*="reaction"], [data-visualcompletion="css-img"]')
-    ).find((el) => isVisible(el) && el.getBoundingClientRect().width <= 24);
-    const fromIcon = closestClickable(icon);
-    if (fromIcon && /\d/.test(text(fromIcon))) return fromIcon;
-
-    // 3. Dernier recours : un bouton dont le texte n'est qu'un compteur (« 62 », « 1,2 K »).
-    const counter = Array.from(article.querySelectorAll('[role="button"], span[role="button"]')).find(
-      (el) => {
-        if (!isVisible(el)) return false;
-        const t = text(el);
-        return /^[\d\s., ]+\s*[kmKM]?$/.test(t) && t.length <= 10;
-      }
+    const label = deburr((el.getAttribute('aria-label') || '').toLowerCase());
+    if (!label) return false;
+    return i18n.ACTION_LABEL_PREFIXES.some(
+      (p) => label === p || label.startsWith(p + ' ') || label.startsWith(p + ' :')
     );
-    return counter || null;
+  }
+
+  /** Le texte est-il un compteur pur (« 435 », « 1,2 K ») ? Un chiffre est exigé. */
+  function isCountText(t) {
+    return /^\d[\d\s.,  ]*\s*[kKmM]?$/.test(t) && t.length <= 10;
+  }
+
+  /** Cette icône est-elle identifiable comme une icône de réaction ? */
+  function isReactionIcon(icon) {
+    const alt = deburr(
+      (icon.getAttribute('alt') || icon.getAttribute('aria-label') || '').toLowerCase()
+    );
+    if (alt && i18n.REACTION_NAMES.some((n) => alt.includes(n))) return true;
+    return /reaction|emoji/i.test(icon.getAttribute('src') || '');
+  }
+
+  /** Petite image décorative, sans identification possible. */
+  function hasSmallIcon(el) {
+    return Array.from(
+      el.querySelectorAll('img, [data-visualcompletion="css-img"], svg, i')
+    ).some((icon) => {
+      const r = icon.getBoundingClientRect();
+      return r.width > 0 && r.width <= 28 && r.height <= 28;
+    });
+  }
+
+  const hasReactionIcon = (el) =>
+    Array.from(el.querySelectorAll('img, [aria-label], [data-visualcompletion="css-img"]')).some(
+      isReactionIcon
+    );
+
+  /**
+   * Candidats pour ouvrir la liste des personnes ayant réagi, du plus sûr au
+   * plus incertain. Le moteur les essaie dans l'ordre : si le premier n'ouvre
+   * rien, il passe au suivant plutôt que d'abandonner la publication.
+   *
+   * Exclusions appliquées à tous :
+   *  - les boutons d'action (« J'aime » et compagnie) ;
+   *  - tout élément porteur d'un href — cliquer le lien horodaté de l'en-tête,
+   *    qui affiche lui aussi une petite icône et des chiffres, ferait quitter
+   *    la page au lieu d'ouvrir une fenêtre ;
+   *  - tout ce qui appartient à un commentaire imbriqué plutôt qu'à la
+   *    publication elle-même.
+   */
+  function findReactionsCandidates(article) {
+    const base = Array.from(
+      article.querySelectorAll('[role="button"], button, [tabindex="0"], span, div')
+    ).filter((el) => {
+      if (!isVisible(el)) return false;
+      if (el.closest('a[href]')) return false;
+      if (isEngagementAction(el)) return false;
+      // L'élément doit appartenir à CETTE publication, pas à un commentaire.
+      return el.closest('div[role="article"]') === article;
+    });
+
+    const cliquable = (el) =>
+      el.matches('[role="button"], button, [tabindex="0"]') ||
+      window.getComputedStyle(el).cursor === 'pointer';
+
+    const rangs = [
+      // 1. Libellé de CONSULTATION explicite (« voir qui a réagi », « 435 réactions »).
+      (el) => {
+        const label = deburr((el.getAttribute('aria-label') || '').toLowerCase());
+        return label && i18n.VIEW_REACTIONS_HINTS.some((h) => label.includes(h));
+      },
+      // 2. Compteur pur accompagné d'icônes de réaction identifiées.
+      (el) => isCountText(text(el)) && hasReactionIcon(el) && cliquable(el),
+      // 3. Compteur pur accompagné d'une petite icône quelconque.
+      (el) => isCountText(text(el)) && hasSmallIcon(el) && cliquable(el),
+      // 4. Compteur pur cliquable, sans icône.
+      (el) => isCountText(text(el)) && cliquable(el),
+    ];
+
+    const vus = new Set();
+    const ordonnes = [];
+    for (const correspond of rangs) {
+      for (const el of base) {
+        if (vus.has(el) || !correspond(el)) continue;
+        vus.add(el);
+        ordonnes.push(el);
+      }
+    }
+    return ordonnes;
+  }
+
+  /** Le meilleur candidat, ou null. */
+  function findReactionsButton(article) {
+    return findReactionsCandidates(article)[0] || null;
   }
 
   /* ------------------------------------------------------------------ */
@@ -293,6 +368,8 @@ FBAI.dom = (() => {
     findPosts,
     postKey,
     findReactionsButton,
+    findReactionsCandidates,
+    isEngagementAction,
     listDialogs,
     currentDialog,
     findNewDialog,

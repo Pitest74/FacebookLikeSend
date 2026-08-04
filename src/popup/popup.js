@@ -143,6 +143,11 @@ el('start').addEventListener('click', async () => {
 el('pause').addEventListener('click', () => send('POPUP_PAUSE'));
 el('stop').addEventListener('click', () => send('POPUP_STOP'));
 
+el('close-panel').addEventListener('click', async () => {
+  await send('POPUP_CLOSE');
+  el('phase').textContent = 'Automatisation arrêtée et panneau fermé.';
+});
+
 el('diag').addEventListener('click', async () => {
   const res = await send('POPUP_DIAG');
   el('phase').textContent = res
