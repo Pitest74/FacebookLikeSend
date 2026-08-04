@@ -1,0 +1,103 @@
+/**
+ * Panneau flottant injecté dans la page Facebook.
+ * La popup de l'extension se ferme dès qu'on clique ailleurs : ce HUD est donc
+ * le seul moyen de suivre et d'arrêter l'automatisation pendant qu'elle tourne.
+ */
+window.FBAI = window.FBAI || {};
+
+FBAI.hud = (() => {
+  let root = null;
+  let els = {};
+  let handlers = { onStop: () => {}, onPause: () => {} };
+
+  function build() {
+    if (root) return;
+    root = document.createElement('div');
+    root.id = 'fbai-hud';
+    root.innerHTML = `
+      <div class="fbai-head">
+        <div class="fbai-dot"></div>
+        <div class="fbai-title">FB Auto Invite</div>
+      </div>
+      <div class="fbai-body">
+        <div class="fbai-stats">
+          <div class="fbai-stat"><b data-k="invites">0</b><span>invit.</span></div>
+          <div class="fbai-stat"><b data-k="posts">0</b><span>posts</span></div>
+          <div class="fbai-stat"><b data-k="skipped">0</b><span>ignorés</span></div>
+        </div>
+        <div class="fbai-phase">En attente…</div>
+        <div class="fbai-actions">
+          <button type="button" class="fbai-pause">Pause</button>
+          <button type="button" class="fbai-stop">Arrêter</button>
+        </div>
+      </div>`;
+
+    document.documentElement.appendChild(root);
+
+    els = {
+      dot: root.querySelector('.fbai-dot'),
+      invites: root.querySelector('[data-k="invites"]'),
+      posts: root.querySelector('[data-k="posts"]'),
+      skipped: root.querySelector('[data-k="skipped"]'),
+      phase: root.querySelector('.fbai-phase'),
+      pause: root.querySelector('.fbai-pause'),
+      stop: root.querySelector('.fbai-stop'),
+    };
+
+    els.stop.addEventListener('click', () => handlers.onStop());
+    els.pause.addEventListener('click', () => handlers.onPause());
+    makeDraggable(root, root.querySelector('.fbai-head'));
+  }
+
+  function makeDraggable(panel, grip) {
+    let startX = 0;
+    let startY = 0;
+    let originLeft = 0;
+    let originTop = 0;
+
+    const onMove = (e) => {
+      panel.style.left = `${originLeft + e.clientX - startX}px`;
+      panel.style.top = `${originTop + e.clientY - startY}px`;
+      panel.style.right = 'auto';
+      panel.style.bottom = 'auto';
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+
+    grip.addEventListener('mousedown', (e) => {
+      const rect = panel.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      originLeft = rect.left;
+      originTop = rect.top;
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+      e.preventDefault();
+    });
+  }
+
+  function show(callbacks) {
+    build();
+    if (callbacks) handlers = { ...handlers, ...callbacks };
+    root.hidden = false;
+  }
+
+  function hide() {
+    if (root) root.hidden = true;
+  }
+
+  function update(state) {
+    if (!root) return;
+    els.invites.textContent = state.invites ?? 0;
+    els.posts.textContent = state.posts ?? 0;
+    els.skipped.textContent = state.skipped ?? 0;
+    if (state.phase) els.phase.textContent = state.phase;
+    els.pause.textContent = state.paused ? 'Reprendre' : 'Pause';
+    root.classList.toggle('is-running', !!state.running && !state.paused);
+    root.classList.toggle('is-error', !!state.error);
+  }
+
+  return { show, hide, update };
+})();

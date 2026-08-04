@@ -1,0 +1,132 @@
+/* Panneau de contrôle injecté dans la page : il reste visible même quand la
+   popup de l'extension est fermée, ce qui permet d'arrêter à tout moment. */
+
+#fbai-hud {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  width: 300px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  color: #e6e8ec;
+  background: #16181d;
+  border: 1px solid #2c313a;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+#fbai-hud[hidden] {
+  display: none;
+}
+
+#fbai-hud .fbai-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #1d2027;
+  border-bottom: 1px solid #2c313a;
+  cursor: move;
+  user-select: none;
+}
+
+#fbai-hud .fbai-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6b7280;
+  flex: none;
+}
+
+#fbai-hud.is-running .fbai-dot {
+  background: #22c55e;
+  animation: fbai-pulse 1.2s ease-in-out infinite;
+}
+
+#fbai-hud.is-error .fbai-dot {
+  background: #ef4444;
+}
+
+@keyframes fbai-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+#fbai-hud .fbai-title {
+  font-weight: 600;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#fbai-hud .fbai-body {
+  padding: 10px 12px 12px;
+}
+
+#fbai-hud .fbai-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#fbai-hud .fbai-stat {
+  background: #21252d;
+  border-radius: 8px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+#fbai-hud .fbai-stat b {
+  display: block;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+#fbai-hud .fbai-stat span {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9aa3b2;
+}
+
+#fbai-hud .fbai-phase {
+  min-height: 32px;
+  color: #b8c0cd;
+  line-height: 1.4;
+  margin-bottom: 10px;
+  word-break: break-word;
+}
+
+#fbai-hud .fbai-actions {
+  display: flex;
+  gap: 8px;
+}
+
+#fbai-hud button {
+  flex: 1;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+#fbai-hud .fbai-stop {
+  background: #ef4444;
+  color: #fff;
+}
+
+#fbai-hud .fbai-pause {
+  background: #374151;
+  color: #e6e8ec;
+}
+
+#fbai-hud button:hover {
+  filter: brightness(1.1);
+}

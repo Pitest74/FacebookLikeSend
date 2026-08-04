@@ -1,0 +1,160 @@
+/**
+ * Teste les vraies fonctions de src/content/dom.js dans un DOM jsdom,
+ * plutôt qu'une reproduction de leur logique.
+ */
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+
+const path = require('path');
+const SRC = path.join(__dirname, '..', 'src', 'content');
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+  url: 'https://www.facebook.com/MaPage',
+  pretendToBeVisual: true,
+  runScripts: 'outside-only',
+});
+const { window } = dom;
+
+// jsdom ne calcule pas les dimensions : on rend tout « visible » par défaut.
+window.Element.prototype.getBoundingClientRect = function () {
+  return { width: 100, height: 30, top: 0, left: 0, right: 100, bottom: 30, x: 0, y: 0 };
+};
+
+for (const f of ['utils.js', 'i18n.js', 'dom.js']) {
+  window.eval(fs.readFileSync(path.join(SRC, f), 'utf8'));
+}
+const D = window.FBAI.dom;
+
+let failures = 0;
+const check = (name, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failures++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name} -> ${JSON.stringify(got)} (attendu ${JSON.stringify(want)})`);
+};
+
+/* --- 1. Reconnaissance des boutons d'invitation ------------------- */
+
+const buttons = [
+  ['Inviter', null, true],
+  ['Invite', null, true],
+  ['Invité', null, false],
+  ['Invitée', null, false],
+  ['Invited', null, false],
+  ['Invitation envoyée', null, false],
+  ['Invite sent', null, false],
+  ['Aime déjà', null, false],
+  ['', 'Inviter Marie Dupont à aimer la Page', true],
+  ['', 'Invite Marie Dupont to like Page', true],
+  ['', 'Marie Dupont a été invitée', false],
+  ['', 'Annuler l’invitation', false],
+  ['Suivre', null, false],
+  ['Partager', null, false],
+  ['Voir le profil', null, false],
+];
+
+for (const [text, aria, want] of buttons) {
+  const b = window.document.createElement('div');
+  b.setAttribute('role', 'button');
+  b.textContent = text;
+  if (aria) b.setAttribute('aria-label', aria);
+  window.document.body.appendChild(b);
+  check(`isInviteButton texte="${text}" aria="${aria || ''}"`, D.isInviteButton(b), want);
+}
+
+// Un bouton déjà cliqué ou marqué à ignorer ne doit plus jamais ressortir.
+const done = window.document.createElement('div');
+done.setAttribute('role', 'button');
+done.textContent = 'Inviter';
+done.dataset.fbaiDone = '1';
+window.document.body.appendChild(done);
+check('bouton déjà traité (data-fbai-done)', D.isInviteButton(done), false);
+
+const disabled = window.document.createElement('div');
+disabled.setAttribute('role', 'button');
+disabled.setAttribute('aria-disabled', 'true');
+disabled.textContent = 'Inviter';
+window.document.body.appendChild(disabled);
+check('bouton désactivé (aria-disabled)', D.isInviteButton(disabled), false);
+
+/* --- 2. Extraction du profil depuis une ligne de la liste --------- */
+
+window.document.body.innerHTML = `
+  <div role="dialog">
+    <div role="listitem">
+      <a href="/marie.dupont">Marie Dupont</a>
+      <div role="button">Inviter</div>
+    </div>
+    <div role="listitem">
+      <a href="/profile.php?id=100093">Jean Martin</a>
+      <div role="button">Invité</div>
+    </div>
+  </div>`;
+
+const dialog = window.document.querySelector('div[role="dialog"]');
+const found = D.findInviteButtons(dialog);
+check('un seul bouton cliquable dans la modale', found.length, 1);
+check('profil (nom d’utilisateur)', D.personOf(found[0]), { id: 'u:marie.dupont', name: 'marie dupont' });
+
+const secondRow = window.document.querySelectorAll('[role="listitem"]')[1];
+check('profil (profile.php?id=)', D.personOf(secondRow.querySelector('[role="button"]')), {
+  id: 'id:100093',
+  name: 'jean martin',
+});
+
+/* --- 3. Publications vs commentaires imbriqués -------------------- */
+
+window.document.body.innerHTML = `
+  <div role="article">
+    <a href="/MaPage/posts/123456">il y a 2 h</a>
+    <div role="article" aria-label="Commentaire de Sophie Bernard">
+      <a href="/sophie.bernard">Sophie Bernard</a>
+    </div>
+    <div role="article" aria-label="Commentaire de Luc Petit">
+      <a href="/profile.php?id=777">Luc Petit</a>
+    </div>
+  </div>
+  <div role="article">
+    <a href="/MaPage/posts/999">il y a 1 j</a>
+  </div>`;
+
+check('findPosts ignore les commentaires imbriqués', D.findPosts().length, 2);
+check('postKey stable', D.postKey(D.findPosts()[0]), 'path:/MaPage/posts/123456');
+// Sans permalien, la clé dérive du texte : elle doit rester figée même quand
+// des commentaires se chargent ensuite dans la publication.
+window.document.body.innerHTML = '<div role="article">Texte initial</div>';
+const noLink = window.document.querySelector('div[role="article"]');
+const key1 = D.postKey(noLink);
+noLink.innerHTML = 'Texte initial<div role="article">un commentaire arrivé après</div>';
+check('postKey figée après chargement de commentaires', D.postKey(noLink), key1);
+
+window.document.body.innerHTML = `
+  <div role="article">
+    <a href="/MaPage/posts/123456">il y a 2 h</a>
+    <div role="article" aria-label="Commentaire de Sophie Bernard">
+      <a href="/sophie.bernard">Sophie Bernard</a>
+    </div>
+    <div role="article" aria-label="Commentaire de Luc Petit">
+      <a href="/profile.php?id=777">Luc Petit</a>
+    </div>
+  </div>`;
+
+check(
+  'commentateurs détectés',
+  D.findCommenterLinks(D.findPosts()[0]).map((c) => c.id),
+  ['u:sophie.bernard', 'id:777']
+);
+
+/* --- 4. Détection de blocage ------------------------------------- */
+
+window.document.body.innerHTML = '<div>Vous allez trop vite, réessayez plus tard</div>';
+check('pas de blocage hors modale/alerte', D.detectBlock(), null);
+
+window.document.body.innerHTML =
+  '<div role="alert">Vous avez été temporairement bloqué</div>';
+check('blocage détecté dans une alerte', D.detectBlock(), 'temporairement bloqué');
+
+window.document.body.innerHTML = '<div role="dialog">Liste des réactions</div>';
+check('pas de faux positif sur une modale normale', D.detectBlock(), null);
+
+console.log(failures === 0 ? '\nTous les tests passent.' : `\n${failures} échec(s).`);
+process.exit(failures ? 1 : 0);

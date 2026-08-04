@@ -1,0 +1,181 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 330px;
+  margin: 0;
+  padding: 14px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  color: #e6e8ec;
+  background: #16181d;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+header .sub {
+  margin: 3px 0 12px;
+  font-size: 11.5px;
+  color: #9aa3b2;
+  line-height: 1.4;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.stat {
+  background: #21252d;
+  border-radius: 8px;
+  padding: 7px 6px;
+  text-align: center;
+}
+
+.stat b {
+  display: block;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.stat span {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9aa3b2;
+}
+
+.phase {
+  min-height: 34px;
+  margin: 10px 0;
+  color: #b8c0cd;
+  line-height: 1.4;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+button {
+  flex: 1;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: #374151;
+  color: #e6e8ec;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button:not(:disabled):hover {
+  filter: brightness(1.15);
+}
+
+button.primary {
+  background: #2563eb;
+  color: #fff;
+}
+
+button.danger {
+  background: #ef4444;
+  color: #fff;
+}
+
+button.ghost {
+  width: 100%;
+  margin-top: 10px;
+  background: transparent;
+  border: 1px solid #374151;
+  font-weight: 500;
+}
+
+details {
+  margin-top: 12px;
+  border-top: 1px solid #2c313a;
+  padding-top: 10px;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 8px;
+  outline: none;
+}
+
+label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: #9aa3b2;
+}
+
+label input[type="number"] {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+  padding: 6px 8px;
+  border: 1px solid #2c313a;
+  border-radius: 6px;
+  background: #21252d;
+  color: #e6e8ec;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row label {
+  flex: 1;
+}
+
+label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: #cbd2dd;
+  line-height: 1.35;
+}
+
+label.check input {
+  margin: 1px 0 0;
+  accent-color: #2563eb;
+  flex: none;
+}
+
+label.check em {
+  color: #9aa3b2;
+  font-style: normal;
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: #7c8598;
+  line-height: 1.45;
+}
+
+.error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #3b1d1d;
+  color: #fca5a5;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
