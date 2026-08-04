@@ -64,12 +64,13 @@ Les deux causes les plus fréquentes :
 
 | Réglage | Défaut | Rôle |
 | --- | --- | --- |
-| Publications à traiter | 20 | Nombre de publications parcourues, des plus récentes aux plus anciennes. |
-| Invitations max. par session | 200 | Plafond pour un seul lancement. |
-| Plafond par jour | 300 | Cumulé sur tous les lancements de la journée. `0` = sans limite. |
-| Délai min. / max. | 2,5 s / 6 s | Attente aléatoire entre deux invitations. |
-| Pause tous les… | 20 invitations | Longue pause périodique. |
-| Durée de la pause | 45 s | Base de la pause (l'extension y ajoute jusqu'à 80 % d'aléatoire). |
+| Publications à traiter | 30 | Nombre de publications parcourues, des plus récentes aux plus anciennes. |
+| Invitations max. par session | 40 | Plafond pour un seul lancement. |
+| Plafond par heure | 25 | Glissant sur 60 min. Atteint, l'extension patiente au lieu de s'arrêter. |
+| Plafond par 24 h | 80 | Glissant sur 24 h, pas « depuis minuit ». `0` = sans limite. |
+| Délai min. / max. | 4 s / 11 s | Plage de l'attente entre deux invitations. |
+| Pause tous les… | 8 invitations | Longue pause périodique. |
+| Durée de la pause | 180 s | Base de la pause (l'extension tire entre 3 et 7 min). |
 | Ne jamais réinviter | activé | Mémorise les profils déjà invités, y compris entre deux sessions. |
 | Arrêter si blocage | activé | Coupe tout dès que Facebook affiche un message de blocage. |
 | Traiter aussi les commentateurs | désactivé | Voir la limite ci-dessous. |
@@ -101,18 +102,46 @@ lentement.
 ## Sécurité du compte
 
 Automatiser des clics n'est pas prévu par les conditions d'utilisation de Facebook,
-et un envoi trop rapide déclenche un blocage temporaire d'action sur le compte
-(généralement quelques heures à quelques jours). Les défauts sont volontairement
-prudents. Trois protections sont en place :
+et un rythme trop soutenu déclenche un blocage temporaire d'action (généralement
+quelques heures à quelques jours).
 
-- délais aléatoires entre chaque invitation, jamais deux fois le même intervalle ;
-- longue pause automatique tous les N envois ;
-- détection des messages de blocage (« Vous allez trop vite », « temporairement
-  bloqué », demande de vérification d'identité…) avec arrêt immédiat.
+### Ce qui trahit une automatisation, et comment c'est traité
+
+| Signal observable | Traitement |
+| --- | --- |
+| Clic au pixel central exact du bouton | Point de clic tiré au hasard dans la zone centrale |
+| Aucun mouvement de souris entre deux clics | Trajectoire en courbe de Bézier, 5 à 12 `mousemove` échelonnés |
+| Appui et relâchement instantanés | Durée d'appui de 45 à 140 ms entre `mousedown` et `mouseup` |
+| Intervalles réguliers | Distribution asymétrique, hésitations (15 %), interruptions longues (3 %) |
+| Cadence constante sur des heures | Pause de 3 à 7 min tous les 8 envois, plafonds glissants heure et jour |
+| Activité pendant que l'onglet est masqué | Suspension totale tant que l'onglet n'est pas au premier plan |
+| Défilement instantané | Défilement progressif par à-coups, comme une molette |
+
+Le tout est vérifié par les tests : la médiane des temporisations doit rester
+sous la moyenne (distribution asymétrique), et deux intervalles consécutifs ne
+sont jamais identiques.
+
+### La limite que je ne peux pas franchir
+
+Les évènements générés par une extension portent `isTrusted = false`, à la
+différence de ceux d'une vraie souris. **Aucun code de content script ne peut
+changer cela** — c'est une garantie du navigateur lui-même. Si Facebook décide
+de tester cet attribut, il verra l'automatisation quels que soient les délais.
+
+Ce que fait ce projet est donc de rendre le *comportement* indiscernable, pas la
+nature technique des évènements. C'est efficace contre les détections fondées sur
+le rythme et le volume — celles qui déclenchent en pratique les blocages
+d'action — et sans effet contre un test direct sur les évènements.
+
+### Recommandation d'usage
+
+Commence bas : 20 à 30 invitations par jour pendant la première semaine, puis
+monte progressivement si rien ne se passe. Une Page qui envoie soudain 300
+invitations en une journée est anormale, quel que soit le réalisme des clics.
+Le plafond n'est pas le seul facteur — la régularité quotidienne compte autant.
 
 Si tu abaisses les délais ou relèves les plafonds, tu augmentes directement le
-risque de blocage. Les valeurs par défaut sont un compromis raisonnable, pas une
-garantie.
+risque. Les valeurs par défaut sont un compromis prudent, pas une garantie.
 
 ## Structure du code
 
@@ -121,15 +150,17 @@ manifest.json              Manifest V3
 src/background.js          Service worker : relais popup ↔ page, mémorise l'état
 src/popup/                 Interface : réglages, compteurs, lancer/pause/arrêt
 src/content/
-  utils.js                 Temporisation, aléatoire, clics « réalistes »
+  utils.js                 Temporisation, aléatoire, repérage de texte
+  human.js                 Gestes humains : trajectoires, frappe, rythme, présence
   i18n.js                  Libellés Facebook FR/EN (le fichier à ajuster en premier)
   dom.js                   Repérage des posts, modales, boutons « Inviter »
-  store.js                 Profils déjà invités, compteur journalier
+  store.js                 Profils déjà invités, historique glissant sur 24 h
   hud.js / hud.css         Panneau flottant injecté dans la page
   diag.js                  Rapport de diagnostic sur ce que l'extension détecte
   engine.js                Boucle d'automatisation, rythme, quotas, blocages
   main.js                  Point d'entrée, messagerie
 tests/dom.test.js          Tests jsdom du repérage DOM
+tests/quota.test.js        Tests des plafonds glissants et du rythme
 ```
 
 ### Si Facebook change son interface
@@ -151,7 +182,7 @@ npm install   # jsdom uniquement
 npm test
 ```
 
-Les tests vérifient sur du vrai DOM que « Inviter » et « Invite » sont cliqués,
-que « Invité », « Invited », « Invitation envoyée » et « Aime déjà » ne le sont
+50 tests. Ils vérifient sur du vrai DOM que « Inviter » et « Invite » sont cliqués,
+que « Invité », « Invited », « Invitation envoyée », « Suivi(e) » et « Aime déjà » ne le sont
 jamais, que les commentaires imbriqués ne sont pas pris pour des publications, et
 que la détection de blocage ne produit pas de faux positif.

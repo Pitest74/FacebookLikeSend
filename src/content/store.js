@@ -1,16 +1,21 @@
 /**
- * Mémoire persistante : personnes déjà invitées et quota journalier.
- * Sert à ne pas réinviter les mêmes profils d'une session à l'autre et à
- * respecter un plafond quotidien même si l'extension est relancée plusieurs fois.
+ * Mémoire persistante : personnes déjà invitées et historique des envois.
+ *
+ * L'historique est une liste d'horodatages glissante sur 24 h. Elle permet de
+ * calculer à tout moment le nombre d'invitations de la dernière heure et des
+ * dernières 24 h — un plafond glissant est bien plus sûr qu'un compteur remis à
+ * zéro à minuit, qui autoriserait deux pleins quotas à une heure d'intervalle.
  */
 window.FBAI = window.FBAI || {};
 
 FBAI.store = (() => {
   const INVITED_KEY = 'invitedProfiles';
-  const DAILY_KEY = 'dailyCounter';
+  const HISTORY_KEY = 'inviteHistory';
   const MAX_REMEMBERED = 20000;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const HOUR_MS = 60 * 60 * 1000;
 
-  const today = () => new Date().toISOString().slice(0, 10);
+  /* --- Profils déjà invités ---------------------------------------- */
 
   async function getInvited() {
     const data = await chrome.storage.local.get(INVITED_KEY);
@@ -30,20 +35,64 @@ FBAI.store = (() => {
     await chrome.storage.local.remove(INVITED_KEY);
   }
 
-  /** Compteur du jour (remis à zéro automatiquement au changement de date). */
-  async function getDailyCount() {
-    const data = await chrome.storage.local.get(DAILY_KEY);
-    const counter = data[DAILY_KEY];
-    if (!counter || counter.date !== today()) return 0;
-    return counter.count || 0;
+  /* --- Historique des envois --------------------------------------- */
+
+  /** Horodatages des 24 dernières heures, les plus anciens élagués. */
+  async function getHistory() {
+    const data = await chrome.storage.local.get(HISTORY_KEY);
+    const cutoff = Date.now() - DAY_MS;
+    return (data[HISTORY_KEY] || []).filter((t) => t > cutoff);
   }
 
-  async function bumpDailyCount(delta = 1) {
-    const current = await getDailyCount();
-    const next = current + delta;
-    await chrome.storage.local.set({ [DAILY_KEY]: { date: today(), count: next } });
-    return next;
+  async function recordInvite() {
+    const history = await getHistory();
+    history.push(Date.now());
+    await chrome.storage.local.set({ [HISTORY_KEY]: history });
+    return history;
   }
 
-  return { getInvited, addInvited, clearInvited, getDailyCount, bumpDailyCount };
+  const countSince = (history, ms) => {
+    const cutoff = Date.now() - ms;
+    return history.filter((t) => t > cutoff).length;
+  };
+
+  /** Nombre d'envois sur la dernière heure et les dernières 24 h. */
+  async function getUsage() {
+    const history = await getHistory();
+    return {
+      lastHour: countSince(history, HOUR_MS),
+      lastDay: history.length,
+      history,
+    };
+  }
+
+  /**
+   * Dans combien de temps le plafond horaire se libère-t-il ?
+   * C'est l'instant où le (n - cap + 1)ᵉ envoi le plus ancien sort de la
+   * fenêtre d'une heure. Renvoie 0 si le plafond n'est pas atteint.
+   */
+  function msUntilHourlySlot(history, cap) {
+    const cutoff = Date.now() - HOUR_MS;
+    const inWindow = history.filter((t) => t > cutoff).sort((a, b) => a - b);
+    if (cap <= 0 || inWindow.length < cap) return 0;
+    const releasing = inWindow[inWindow.length - cap];
+    return Math.max(0, releasing + HOUR_MS - Date.now());
+  }
+
+  async function clearHistory() {
+    await chrome.storage.local.remove(HISTORY_KEY);
+  }
+
+  return {
+    getInvited,
+    addInvited,
+    clearInvited,
+    getHistory,
+    recordInvite,
+    getUsage,
+    msUntilHourlySlot,
+    clearHistory,
+    HOUR_MS,
+    DAY_MS,
+  };
 })();

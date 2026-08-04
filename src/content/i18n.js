@@ -39,8 +39,16 @@ FBAI.i18n = {
     'aime déjà la page',
     'likes this page',
     'already likes',
+    // Libellé grisé observé dans la liste des réactions : la personne suit déjà
+    // la Page, Facebook ne propose donc pas de l'inviter.
     'suivi',
+    'suivie',
+    'suivi(e)',
+    'abonné',
+    'abonnée',
+    'abonné(e)',
     'following',
+    'followed',
   ],
 
   /** Fragments d'aria-label d'un bouton d'invitation (« Inviter Marie à aimer la Page »). */

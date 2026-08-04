@@ -5,14 +5,15 @@
  */
 
 const DEFAULTS = {
-  maxPosts: 20,
-  maxInvites: 200,
-  dailyCap: 300,
-  delayMin: 2500,
-  delayMax: 6000,
-  batchSize: 20,
-  batchPauseMin: 45000,
-  batchPauseMax: 90000,
+  maxPosts: 30,
+  maxInvites: 40,
+  hourlyCap: 25,
+  dailyCap: 80,
+  delayMin: 4000,
+  delayMax: 11000,
+  batchSize: 8,
+  batchPauseMin: 180000,
+  batchPauseMax: 420000,
   skipAlreadyInvited: true,
   stopOnBlock: true,
   includeCommenters: false,
@@ -22,6 +23,7 @@ const el = (id) => document.getElementById(id);
 const fields = {
   maxPosts: el('maxPosts'),
   maxInvites: el('maxInvites'),
+  hourlyCap: el('hourlyCap'),
   dailyCap: el('dailyCap'),
   delayMin: el('delayMin'),
   delayMax: el('delayMax'),
@@ -42,6 +44,7 @@ async function loadSettings() {
 
   fields.maxPosts.value = cfg.maxPosts;
   fields.maxInvites.value = cfg.maxInvites;
+  fields.hourlyCap.value = cfg.hourlyCap;
   fields.dailyCap.value = cfg.dailyCap;
   fields.delayMin.value = cfg.delayMin / 1000;
   fields.delayMax.value = cfg.delayMax / 1000;
@@ -59,17 +62,18 @@ function readSettings() {
     return Number.isFinite(v) ? v : fallback;
   };
 
-  const delayMin = Math.max(1, num(fields.delayMin, 2.5)) * 1000;
-  const delayMax = Math.max(delayMin / 1000 + 0.5, num(fields.delayMax, 6)) * 1000;
-  const batchPause = Math.max(0, num(fields.batchPause, 45)) * 1000;
+  const delayMin = Math.max(1, num(fields.delayMin, 4)) * 1000;
+  const delayMax = Math.max(delayMin / 1000 + 0.5, num(fields.delayMax, 11)) * 1000;
+  const batchPause = Math.max(0, num(fields.batchPause, 180)) * 1000;
 
   return {
-    maxPosts: Math.max(1, Math.round(num(fields.maxPosts, 20))),
-    maxInvites: Math.max(1, Math.round(num(fields.maxInvites, 200))),
-    dailyCap: Math.max(0, Math.round(num(fields.dailyCap, 300))),
+    maxPosts: Math.max(1, Math.round(num(fields.maxPosts, 30))),
+    maxInvites: Math.max(1, Math.round(num(fields.maxInvites, 40))),
+    hourlyCap: Math.max(0, Math.round(num(fields.hourlyCap, 25))),
+    dailyCap: Math.max(0, Math.round(num(fields.dailyCap, 80))),
     delayMin,
     delayMax,
-    batchSize: Math.max(0, Math.round(num(fields.batchSize, 20))),
+    batchSize: Math.max(0, Math.round(num(fields.batchSize, 8))),
     batchPauseMin: batchPause,
     batchPauseMax: Math.round(batchPause * 1.8),
     skipAlreadyInvited: fields.skipAlreadyInvited.checked,
@@ -147,7 +151,7 @@ el('diag').addEventListener('click', async () => {
 });
 
 el('reset-memory').addEventListener('click', async () => {
-  await chrome.storage.local.remove('invitedProfiles');
+  await chrome.storage.local.remove(['invitedProfiles', 'inviteHistory']);
   el('phase').textContent = 'Mémoire des invitations effacée.';
 });
 

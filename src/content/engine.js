@@ -1,33 +1,44 @@
 /**
  * Moteur d'automatisation.
  *
- * Boucle principale :
- *   1. repérer la publication suivante dans le fil de la Page ;
- *   2. ouvrir la liste des personnes qui ont réagi ;
- *   3. cliquer « Inviter » sur chaque ligne, en scrollant pour charger la suite ;
- *   4. (option) faire la même chose pour les personnes qui ont commenté ;
- *   5. fermer, publication suivante, jusqu'à épuisement ou quota atteint.
+ * Déroulé, publication par publication, dans l'ordre du fil :
+ *   1. faire défiler jusqu'à la publication et la « lire » un instant ;
+ *   2. cliquer le compteur de réactions (le pouce), ce qui ouvre la liste ;
+ *   3. cliquer « Inviter » sur chaque ligne qui en propose un — les lignes
+ *      grisées (« Suivi(e) », « Invité ») sont laissées telles quelles ;
+ *   4. fermer la fenêtre, puis passer à la publication suivante.
  *
- * Le rythme est volontairement irrégulier et entrecoupé de pauses : une
- * cadence de robot déclenche un blocage d'action côté Facebook en quelques
- * dizaines de clics.
+ * Aucune publication n'est « survolée » puis reprise plus tard : chacune est
+ * traitée entièrement avant de passer à la suivante.
+ *
+ * Tout le rythme passe par FBAI.human : trajectoires de souris courbes, points
+ * de clic aléatoires, intervalles à distribution asymétrique, pauses de lot, et
+ * arrêt complet quand l'onglet n'est pas au premier plan.
  */
 window.FBAI = window.FBAI || {};
 
 FBAI.engine = (() => {
   const U = FBAI.utils;
   const D = FBAI.dom;
+  const H = FBAI.human;
   const store = FBAI.store;
 
+  /**
+   * Réglages par défaut, volontairement prudents.
+   * Le facteur limitant n'est pas la vitesse de l'extension mais la tolérance
+   * de Facebook : environ 25 invitations par heure et 80 par jour restent sous
+   * les seuils qui déclenchent un blocage d'action.
+   */
   const DEFAULTS = {
-    maxPosts: 20,
-    maxInvites: 200,
-    delayMin: 2500,
-    delayMax: 6000,
-    batchSize: 20,
-    batchPauseMin: 45000,
-    batchPauseMax: 90000,
-    dailyCap: 300,
+    maxPosts: 30,
+    maxInvites: 40,
+    hourlyCap: 25,
+    dailyCap: 80,
+    delayMin: 4000,
+    delayMax: 11000,
+    batchSize: 8,
+    batchPauseMin: 180000,
+    batchPauseMax: 420000,
     includeCommenters: false,
     skipAlreadyInvited: true,
     stopOnBlock: true,
@@ -48,7 +59,7 @@ FBAI.engine = (() => {
 
   let config = { ...DEFAULTS };
   let invitedCache = new Set();
-  let listeners = [];
+  const listeners = [];
 
   /* ------------------------------------------------------------------ */
   /* Cycle de vie et diffusion de l'état                                 */
@@ -75,8 +86,16 @@ FBAI.engine = (() => {
     });
   }
 
-  /** Attend si l'utilisateur a mis en pause ; renvoie false si arrêt demandé. */
+  /**
+   * Point de contrôle traversé avant chaque action : pause manuelle, arrêt
+   * demandé, et surtout onglet passé en arrière-plan.
+   * Renvoie false s'il faut interrompre.
+   */
   async function checkpoint() {
+    await H.waitForeground(() =>
+      emit('Onglet en arrière-plan — en attente de ton retour sur la page.')
+    );
+
     while (state.paused && !state.stopRequested) {
       await U.sleep(500);
     }
@@ -95,26 +114,60 @@ FBAI.engine = (() => {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Rythme                                                              */
+  /* Rythme et plafonds                                                  */
   /* ------------------------------------------------------------------ */
 
   /** Attente entre deux invitations, plus une pause longue tous les N envois. */
   async function pace() {
-    await U.humanPause(config.delayMin, config.delayMax);
+    await H.idleMove();
+    await H.delay(config.delayMin, config.delayMax);
 
     if (config.batchSize > 0 && state.invites > 0 && state.invites % config.batchSize === 0) {
-      const ms = U.randInt(config.batchPauseMin, config.batchPauseMax);
-      const until = Date.now() + ms;
-      while (Date.now() < until && !state.stopRequested) {
-        const left = Math.ceil((until - Date.now()) / 1000);
-        emit(`Pause de sécurité — reprise dans ${left} s (lot de ${config.batchSize} envoyé).`);
-        await U.sleep(1000);
-        if (!(await checkpoint())) return;
-      }
+      await longPause(
+        U.randInt(config.batchPauseMin, config.batchPauseMax),
+        `lot de ${config.batchSize} envoyé`
+      );
     }
   }
 
-  /** Retourne true s'il faut arrêter (blocage détecté). */
+  /** Pause visible, avec compte à rebours, interruptible. */
+  async function longPause(ms, reason) {
+    const until = Date.now() + ms;
+    while (Date.now() < until && !state.stopRequested) {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      const mins = Math.floor(left / 60);
+      const label = mins >= 1 ? `${mins} min ${left % 60} s` : `${left} s`;
+      emit(`Pause de sécurité (${reason}) — reprise dans ${label}.`);
+      await U.sleep(1000);
+      if (!(await checkpoint())) return;
+    }
+  }
+
+  /**
+   * Vérifie les plafonds glissants avant chaque invitation.
+   * Le plafond horaire fait patienter (un humain ralentit, il ne s'arrête pas
+   * net) ; le plafond journalier met fin à la session.
+   */
+  async function respectQuotas() {
+    const usage = await store.getUsage();
+
+    if (config.dailyCap > 0 && usage.lastDay >= config.dailyCap) {
+      state.error = `Plafond journalier atteint (${usage.lastDay}/${config.dailyCap} sur 24 h).`;
+      stop(state.error);
+      return false;
+    }
+
+    if (config.hourlyCap > 0 && usage.lastHour >= config.hourlyCap) {
+      const wait = store.msUntilHourlySlot(usage.history, config.hourlyCap);
+      if (wait > 0) {
+        await longPause(wait + U.randInt(5000, 20000), `plafond horaire ${config.hourlyCap}/h`);
+        return !state.stopRequested;
+      }
+    }
+    return true;
+  }
+
+  /** Renvoie true s'il faut arrêter (blocage détecté par Facebook). */
   function guardBlock() {
     const hit = D.detectBlock();
     if (hit && config.stopOnBlock) {
@@ -125,17 +178,16 @@ FBAI.engine = (() => {
     return false;
   }
 
-  function quotaReached() {
-    return state.invites >= config.maxInvites;
-  }
+  const quotaReached = () => state.invites >= config.maxInvites;
 
   /* ------------------------------------------------------------------ */
-  /* Invitations dans une modale                                         */
+  /* Invitations dans la liste des réactions                             */
   /* ------------------------------------------------------------------ */
 
   /**
    * Clique un bouton « Inviter » et vérifie que l'état a bien changé.
-   * Sans cette vérification, un clic avalé par Facebook serait compté à tort.
+   * Sans cette vérification, un clic avalé par Facebook serait compté à tort
+   * comme une invitation envoyée.
    */
   async function clickInvite(button) {
     const person = D.personOf(button);
@@ -148,13 +200,11 @@ FBAI.engine = (() => {
     }
 
     emit(`Invitation de ${person.name || 'un contact'}…`);
-    button.scrollIntoView({ block: 'center', behavior: 'instant' });
-    await U.sleep(U.randInt(180, 450));
-    U.realClick(button);
+    await H.click(button);
 
     // Le bouton doit devenir « Invité » (ou disparaître) dans les secondes qui suivent.
     const changed = await U.waitFor(() => !button.isConnected || !D.isInviteButton(button), {
-      timeout: 4000,
+      timeout: 5000,
       interval: 250,
     });
 
@@ -173,31 +223,40 @@ FBAI.engine = (() => {
       // Awaité : deux écritures concurrentes sur chrome.storage s'écraseraient.
       await store.addInvited([person.id]);
     }
-    await store.bumpDailyCount(1);
+    await store.recordInvite();
     emit(`Invitation envoyée à ${person.name || 'un contact'} (${state.invites}).`);
     return 'invited';
   }
 
   /**
-   * Parcourt une modale : clique tous les boutons visibles, scrolle pour
+   * Parcourt la liste : clique tous les boutons disponibles, fait défiler pour
    * charger la suite, s'arrête quand plus rien n'apparaît.
+   *
+   * Les listes courtes (quatre personnes, aucune barre de défilement) sont le
+   * cas le plus fréquent : on sort alors immédiatement au lieu de scroller dans
+   * le vide.
    */
   async function inviteEveryoneIn(dialog) {
     const scroller = D.findScroller(dialog);
+    const canScroll = scroller !== dialog || scroller.scrollHeight > scroller.clientHeight + 40;
     let idleRounds = 0;
+    const maxIdle = canScroll ? 4 : 1;
 
-    while (!state.stopRequested && idleRounds < 5 && !quotaReached()) {
+    while (!state.stopRequested && idleRounds < maxIdle && !quotaReached()) {
       if (!(await checkpoint())) return;
       if (guardBlock()) return;
 
       const buttons = D.findInviteButtons(dialog);
 
       if (buttons.length === 0) {
-        // Rien à cliquer : on charge la suite de la liste.
+        if (!canScroll) {
+          emit('Personne de plus à inviter dans cette liste.');
+          return;
+        }
         const before = scroller.scrollTop;
-        scroller.scrollTop = scroller.scrollHeight;
-        emit(`Chargement de la suite de la liste… (${idleRounds + 1}/5)`);
-        await U.sleep(U.randInt(1200, 2200));
+        await H.scrollBy(scroller, scroller.clientHeight * 0.8);
+        emit(`Chargement de la suite de la liste… (${idleRounds + 1}/${maxIdle})`);
+        await U.sleep(U.randInt(900, 1800));
         const grew = D.findInviteButtons(dialog).length > 0 || scroller.scrollTop > before;
         idleRounds = grew ? 0 : idleRounds + 1;
         continue;
@@ -207,12 +266,13 @@ FBAI.engine = (() => {
       for (const button of buttons) {
         if (state.stopRequested || quotaReached()) break;
         if (!(await checkpoint())) return;
+        if (!(await respectQuotas())) return;
         if (!button.isConnected || !D.isInviteButton(button)) continue;
 
         const result = await clickInvite(button);
         if (guardBlock()) return;
         if (result === 'invited') await pace();
-        else await U.sleep(U.randInt(300, 800));
+        else await U.sleep(U.randInt(400, 1100));
       }
     }
   }
@@ -225,7 +285,7 @@ FBAI.engine = (() => {
   async function closeDialog(dialog) {
     if (!dialog || !dialog.isConnected) return;
     const close = D.findCloseButton(dialog);
-    if (close) U.realClick(close);
+    if (close) await H.click(close);
     else {
       document.body.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })
@@ -235,30 +295,33 @@ FBAI.engine = (() => {
       timeout: 4000,
       interval: 200,
     });
-    await U.sleep(U.randInt(400, 900));
+    await U.sleep(U.randInt(500, 1200));
   }
 
   /* ------------------------------------------------------------------ */
   /* Traitement d'une publication                                        */
   /* ------------------------------------------------------------------ */
 
-  /** Ouvre la liste des réactions d'une publication et invite tout le monde. */
+  /** Ouvre la liste des réactions d'une publication et invite qui peut l'être. */
   async function processReactions(article) {
     const button = D.findReactionsButton(article);
     if (!button) {
-      emit('Publication sans réactions détectables — ignorée.');
+      emit('Publication sans réactions — publication suivante.');
       return false;
     }
 
-    button.scrollIntoView({ block: 'center', behavior: 'instant' });
-    await U.sleep(U.randInt(500, 1100));
+    // On « lit » la publication avant d'agir : personne n'ouvre la liste des
+    // réactions dans la milliseconde qui suit l'arrivée du post à l'écran.
+    article.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    await U.sleep(U.randInt(1200, 3200));
+    await H.idleMove();
 
     // On mémorise les modales déjà ouvertes AVANT le clic. Facebook déclare ses
     // volets latéraux (notifications, messages) en role="dialog" : sans ce
     // repère, on prendrait le volet des notifications pour la liste des
     // réactions, et on n'y trouverait évidemment aucun bouton « Inviter ».
     const before = new Set(D.listDialogs());
-    U.realClick(button);
+    await H.click(button);
 
     const dialog = await U.waitFor(() => D.findNewDialog(before), {
       timeout: 8000,
@@ -269,7 +332,7 @@ FBAI.engine = (() => {
       return false;
     }
 
-    await U.sleep(U.randInt(700, 1400));
+    await U.sleep(U.randInt(800, 1800)); // on parcourt la liste des yeux
 
     if (!D.looksLikePeopleList(dialog)) {
       emit('La fenêtre ouverte n’est pas une liste de personnes — publication suivante.');
@@ -277,7 +340,7 @@ FBAI.engine = (() => {
       return false;
     }
 
-    emit('Liste des réactions ouverte, envoi des invitations…');
+    emit('Liste des réactions ouverte.');
     await inviteEveryoneIn(dialog);
     await closeDialog(dialog);
     return true;
@@ -290,13 +353,12 @@ FBAI.engine = (() => {
    * commentateurs ont de toute façon aussi réagi, et sont déjà couverts.
    */
   async function processCommenters(article) {
-    // On déplie d'abord les commentaires masqués.
     for (let i = 0; i < 3 && !state.stopRequested; i += 1) {
       const more = D.findMoreCommentsButtons(article);
       if (!more.length) break;
-      U.realClick(more[0]);
+      await H.click(more[0]);
       emit('Affichage des commentaires masqués…');
-      await U.sleep(U.randInt(1200, 2000));
+      await U.sleep(U.randInt(1400, 2600));
     }
 
     const commenters = D.findCommenterLinks(article);
@@ -312,16 +374,18 @@ FBAI.engine = (() => {
         continue;
       }
 
-      person.link.scrollIntoView({ block: 'center', behavior: 'instant' });
-      const before = new Set(D.listDialogs());
-      U.hover(person.link);
-      await U.sleep(U.randInt(1400, 2200));
+      person.link.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      await U.sleep(U.randInt(400, 900));
 
-      // La carte de profil est une modale : on y cherche un bouton d'invitation.
+      const before = new Set(D.listDialogs());
+      await H.hover(person.link);
+      await U.sleep(U.randInt(1500, 2400));
+
       const card = D.findNewDialog(before);
       const button = card ? D.findInviteButtons(card)[0] : null;
 
       if (button) {
+        if (!(await respectQuotas())) return;
         await clickInvite(button);
         if (guardBlock()) return;
         await pace();
@@ -330,9 +394,9 @@ FBAI.engine = (() => {
         emit(`Pas de bouton d’invitation pour ${person.name || 'ce commentateur'}.`);
       }
 
-      // On referme la carte en déplaçant le curseur ailleurs.
-      U.hover(document.body);
-      await U.sleep(U.randInt(500, 900));
+      // On referme la carte en éloignant le curseur.
+      await H.idleMove();
+      await U.sleep(U.randInt(600, 1200));
     }
   }
 
@@ -340,15 +404,13 @@ FBAI.engine = (() => {
   /* Boucle principale                                                   */
   /* ------------------------------------------------------------------ */
 
-  /** Scrolle le fil pour charger de nouvelles publications. */
+  /** Fait défiler le fil pour charger des publications plus anciennes. */
   async function loadMorePosts(knownCount) {
     const before = document.documentElement.scrollHeight;
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
     emit('Chargement de publications plus anciennes…');
-    await U.sleep(U.randInt(1800, 3000));
-    const grew =
-      document.documentElement.scrollHeight > before || D.findPosts().length > knownCount;
-    return grew;
+    await H.scrollBy(window, window.innerHeight * 0.9);
+    await U.sleep(U.randInt(1500, 2800));
+    return document.documentElement.scrollHeight > before || D.findPosts().length > knownCount;
   }
 
   async function run(userConfig = {}) {
@@ -373,16 +435,16 @@ FBAI.engine = (() => {
     try {
       invitedCache = config.skipAlreadyInvited ? await store.getInvited() : new Set();
 
-      // Plafond journalier : il vaut pour toutes les sessions cumulées du jour.
-      const alreadyToday = await store.getDailyCount();
-      if (config.dailyCap > 0 && alreadyToday >= config.dailyCap) {
-        state.error = `Plafond journalier déjà atteint (${alreadyToday}/${config.dailyCap}).`;
+      const usage = await store.getUsage();
+      if (config.dailyCap > 0 && usage.lastDay >= config.dailyCap) {
+        state.error = `Plafond des 24 h déjà atteint (${usage.lastDay}/${config.dailyCap}). Reviens plus tard.`;
         emit(state.error);
         return finish();
       }
       if (config.dailyCap > 0) {
-        config.maxInvites = Math.min(config.maxInvites, config.dailyCap - alreadyToday);
+        config.maxInvites = Math.min(config.maxInvites, config.dailyCap - usage.lastDay);
       }
+      emit(`Prêt — ${usage.lastDay} invitation(s) sur les dernières 24 h.`);
 
       const processed = new Set();
       let barrenScrolls = 0;
@@ -391,6 +453,9 @@ FBAI.engine = (() => {
         if (!(await checkpoint())) break;
         if (guardBlock()) break;
 
+        // Publications dans l'ordre du fil : on prend toujours la première non
+        // traitée, donc la plus récente restante. Chaque publication est menée
+        // à son terme avant de passer à la suivante.
         const posts = D.findPosts();
         const next = posts.find((p) => !processed.has(D.postKey(p)));
 
@@ -407,7 +472,7 @@ FBAI.engine = (() => {
         barrenScrolls = 0;
         processed.add(D.postKey(next));
         state.posts += 1;
-        emit(`Publication ${state.posts}/${config.maxPosts} — ouverture des réactions…`);
+        emit(`Publication ${state.posts} — ouverture des réactions…`);
 
         await processReactions(next);
         if (state.stopRequested) break;
@@ -417,7 +482,8 @@ FBAI.engine = (() => {
           if (state.stopRequested) break;
         }
 
-        await U.humanPause(1500, 3500);
+        // Respiration entre deux publications.
+        await H.delay(2500, 7000);
       }
     } catch (err) {
       state.error = err && err.message ? err.message : String(err);
