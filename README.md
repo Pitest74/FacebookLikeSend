@@ -25,15 +25,40 @@ Rien d'autre à installer : `npm install` ne sert qu'à lancer les tests.
 1. Ouvre ta Page Facebook, connecté, sur l'onglet où tes publications sont visibles
    (le fil de la Page, pas le fil d'actualité personnel).
 2. Clique l'icône de l'extension, vérifie les réglages, clique **Lancer**.
-3. Un panneau flottant apparaît en bas à droite de la page : il affiche
+3. **Ferme les volets latéraux de Facebook** (notifications, Messenger) avant de
+   lancer. Facebook les déclare comme des fenêtres modales, au même titre que la
+   liste des réactions.
+4. Un panneau flottant apparaît en bas à droite de la page : il affiche
    l'avancement en direct et permet de **mettre en pause** ou **d'arrêter** à tout
    moment, même quand la popup est fermée.
-4. Laisse l'onglet ouvert. L'extension enchaîne les publications toute seule
+5. Laisse l'onglet ouvert. L'extension enchaîne les publications toute seule
    jusqu'à ce qu'elle atteigne la limite fixée ou qu'il n'y ait plus rien à traiter.
 
 Pour chaque publication, l'extension ouvre la liste des personnes qui ont réagi,
 clique « Inviter » sur chaque ligne, fait défiler pour charger la suite, puis passe
 à la publication suivante. S'il y a 60 réactions, elle envoie les 60 invitations.
+
+## Si l'extension n'envoie aucune invitation
+
+Le compteur reste à 0 alors que des publications défilent ? Clique **Diagnostic**
+dans la popup : un rapport s'affiche sur la page, listant ce que l'extension voit
+réellement — publications détectées, fenêtres ouvertes, et le libellé exact de
+chaque bouton de la dernière fenêtre, avec la mention `[INVITER]` sur ceux qu'elle
+reconnaît.
+
+Pour le rapport le plus utile, ouvre d'abord **manuellement** la liste des
+réactions d'une publication, puis lance le diagnostic. Le bouton « Copier » met
+tout le rapport dans le presse-papier.
+
+Les deux causes les plus fréquentes :
+
+- **Un volet latéral était ouvert.** Facebook déclare le panneau des notifications
+  et celui de Messenger en `role="dialog"`, exactement comme la liste des
+  réactions. Ferme-les avant de lancer.
+- **Facebook n'affiche pas de bouton « Inviter »** pour ces personnes : elles
+  aiment déjà la Page, ont déjà été invitées, ou leurs paramètres l'interdisent.
+  Le diagnostic le montre : la fenêtre est bien trouvée, mais aucun bouton n'est
+  reconnu et les libellés listés ne contiennent aucun « Inviter ».
 
 ## Réglages
 
@@ -101,6 +126,7 @@ src/content/
   dom.js                   Repérage des posts, modales, boutons « Inviter »
   store.js                 Profils déjà invités, compteur journalier
   hud.js / hud.css         Panneau flottant injecté dans la page
+  diag.js                  Rapport de diagnostic sur ce que l'extension détecte
   engine.js                Boucle d'automatisation, rythme, quotas, blocages
   main.js                  Point d'entrée, messagerie
 tests/dom.test.js          Tests jsdom du repérage DOM

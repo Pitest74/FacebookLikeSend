@@ -36,6 +36,7 @@ async function sendToTab(tabId, message) {
         'src/content/dom.js',
         'src/content/store.js',
         'src/content/hud.js',
+        'src/content/diag.js',
         'src/content/engine.js',
         'src/content/main.js',
       ],
@@ -53,7 +54,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   // Commandes venues de la popup.
-  if (['POPUP_START', 'POPUP_STOP', 'POPUP_PAUSE', 'POPUP_STATE'].includes(message?.type)) {
+  if (['POPUP_START', 'POPUP_STOP', 'POPUP_PAUSE', 'POPUP_STATE', 'POPUP_DIAG'].includes(message?.type)) {
     (async () => {
       const tab = await findFacebookTab();
       if (!tab) {
@@ -69,6 +70,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         POPUP_STOP: { type: 'FBAI_STOP' },
         POPUP_PAUSE: { type: 'FBAI_PAUSE' },
         POPUP_STATE: { type: 'FBAI_STATE' },
+        POPUP_DIAG: { type: 'FBAI_DIAG' },
       }[message.type];
 
       try {

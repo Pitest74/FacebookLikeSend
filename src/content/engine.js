@@ -217,10 +217,13 @@ FBAI.engine = (() => {
     }
   }
 
-  /** Ferme la modale ouverte (bouton de fermeture, sinon Échap). */
-  async function closeDialog() {
-    const dialog = D.currentDialog();
-    if (!dialog) return;
+  /**
+   * Ferme une modale précise (bouton de fermeture, sinon Échap).
+   * On vise la modale qu'on a ouverte, jamais « la dernière visible » : sinon
+   * on refermerait les volets latéraux de Facebook restés ouverts.
+   */
+  async function closeDialog(dialog) {
+    if (!dialog || !dialog.isConnected) return;
     const close = D.findCloseButton(dialog);
     if (close) U.realClick(close);
     else {
@@ -228,7 +231,10 @@ FBAI.engine = (() => {
         new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })
       );
     }
-    await U.waitFor(() => !D.currentDialog(), { timeout: 4000, interval: 200 });
+    await U.waitFor(() => !dialog.isConnected || !U.isVisible(dialog), {
+      timeout: 4000,
+      interval: 200,
+    });
     await U.sleep(U.randInt(400, 900));
   }
 
@@ -246,18 +252,34 @@ FBAI.engine = (() => {
 
     button.scrollIntoView({ block: 'center', behavior: 'instant' });
     await U.sleep(U.randInt(500, 1100));
+
+    // On mémorise les modales déjà ouvertes AVANT le clic. Facebook déclare ses
+    // volets latéraux (notifications, messages) en role="dialog" : sans ce
+    // repère, on prendrait le volet des notifications pour la liste des
+    // réactions, et on n'y trouverait évidemment aucun bouton « Inviter ».
+    const before = new Set(D.listDialogs());
     U.realClick(button);
 
-    const dialog = await U.waitFor(() => D.currentDialog(), { timeout: 8000, interval: 250 });
+    const dialog = await U.waitFor(() => D.findNewDialog(before), {
+      timeout: 8000,
+      interval: 250,
+    });
     if (!dialog) {
       emit('La fenêtre des réactions ne s’est pas ouverte — publication suivante.');
       return false;
     }
 
-    emit('Liste des réactions ouverte, envoi des invitations…');
     await U.sleep(U.randInt(700, 1400));
+
+    if (!D.looksLikePeopleList(dialog)) {
+      emit('La fenêtre ouverte n’est pas une liste de personnes — publication suivante.');
+      await closeDialog(dialog);
+      return false;
+    }
+
+    emit('Liste des réactions ouverte, envoi des invitations…');
     await inviteEveryoneIn(dialog);
-    await closeDialog();
+    await closeDialog(dialog);
     return true;
   }
 
@@ -291,11 +313,12 @@ FBAI.engine = (() => {
       }
 
       person.link.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const before = new Set(D.listDialogs());
       U.hover(person.link);
       await U.sleep(U.randInt(1400, 2200));
 
       // La carte de profil est une modale : on y cherche un bouton d'invitation.
-      const card = D.currentDialog();
+      const card = D.findNewDialog(before);
       const button = card ? D.findInviteButtons(card)[0] : null;
 
       if (button) {

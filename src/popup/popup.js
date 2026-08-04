@@ -139,6 +139,13 @@ el('start').addEventListener('click', async () => {
 el('pause').addEventListener('click', () => send('POPUP_PAUSE'));
 el('stop').addEventListener('click', () => send('POPUP_STOP'));
 
+el('diag').addEventListener('click', async () => {
+  const res = await send('POPUP_DIAG');
+  el('phase').textContent = res
+    ? 'Rapport affiché sur la page Facebook — clique « Copier » puis colle-le.'
+    : 'Diagnostic impossible.';
+});
+
 el('reset-memory').addEventListener('click', async () => {
   await chrome.storage.local.remove('invitedProfiles');
   el('phase').textContent = 'Mémoire des invitations effacée.';

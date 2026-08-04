@@ -156,5 +156,42 @@ check('blocage détecté dans une alerte', D.detectBlock(), 'temporairement bloq
 window.document.body.innerHTML = '<div role="dialog">Liste des réactions</div>';
 check('pas de faux positif sur une modale normale', D.detectBlock(), null);
 
+/* --- 5. Volet déjà ouvert vs modale nouvellement ouverte ---------- */
+// Reproduit la capture d'écran : le volet des notifications de Facebook est
+// déclaré role="dialog" et reste ouvert. Le moteur ne doit pas le prendre pour
+// la liste des réactions.
+window.document.body.innerHTML = `
+  <div role="dialog" id="notifications">
+    <a href="/marie.dupont">Marie Dupont</a> a réagi à votre publication
+  </div>`;
+
+const before = new Set(D.listDialogs());
+check('volet de notifications compté comme dialogue ouvert', before.size, 1);
+check('aucune modale nouvelle avant le clic', D.findNewDialog(before), null);
+
+// currentDialog() renverrait le volet — c'était la cause des 0 invitation.
+check('currentDialog attrape le volet (comportement à éviter)',
+  window.document.querySelector('#notifications') === D.currentDialog(), true);
+
+// Après le clic, la vraie liste des réactions apparaît.
+const reactions = window.document.createElement('div');
+reactions.setAttribute('role', 'dialog');
+reactions.id = 'reactions';
+reactions.innerHTML =
+  '<div role="listitem"><a href="/lea.martin">Léa Martin</a><div role="button">Inviter</div></div>';
+window.document.body.appendChild(reactions);
+
+const opened = D.findNewDialog(before);
+check('findNewDialog cible bien la liste des réactions', opened && opened.id, 'reactions');
+check('liste de personnes reconnue', D.looksLikePeopleList(opened), true);
+check('bouton Inviter trouvé dans la bonne modale', D.findInviteButtons(opened).length, 1);
+
+// Un menu contextuel sans profil ne doit pas être pris pour une liste.
+const menu = window.document.createElement('div');
+menu.setAttribute('role', 'dialog');
+menu.innerHTML = '<div role="button">Masquer la publication</div>';
+window.document.body.appendChild(menu);
+check('menu sans profil rejeté', D.looksLikePeopleList(menu), false);
+
 console.log(failures === 0 ? '\nTous les tests passent.' : `\n${failures} échec(s).`);
 process.exit(failures ? 1 : 0);

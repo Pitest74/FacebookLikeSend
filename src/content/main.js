@@ -36,6 +36,10 @@
         sendResponse({ ok: true, state: engine.snapshot() });
         return false;
 
+      case 'FBAI_DIAG':
+        sendResponse({ ok: true, report: FBAI.diag.run() });
+        return false;
+
       case 'FBAI_STATE':
         sendResponse({ ok: true, state: engine.snapshot() });
         return false;

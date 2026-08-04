@@ -106,10 +106,42 @@ FBAI.dom = (() => {
   /* Boîtes de dialogue                                                  */
   /* ------------------------------------------------------------------ */
 
-  /** La modale ouverte la plus récente (la dernière du DOM). */
+  /** Toutes les boîtes de dialogue visibles. */
+  function listDialogs() {
+    return Array.from(document.querySelectorAll('div[role="dialog"]')).filter(isVisible);
+  }
+
+  /**
+   * La modale ouverte la plus récente (la dernière du DOM).
+   * À NE PAS utiliser pour récupérer une modale qu'on vient d'ouvrir : Facebook
+   * déclare aussi ses volets latéraux (notifications, messages) en role="dialog",
+   * et cette fonction les renverrait à leur place. Utiliser `waitForNewDialog`.
+   */
   function currentDialog() {
-    const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter(isVisible);
+    const dialogs = listDialogs();
     return dialogs.length ? dialogs[dialogs.length - 1] : null;
+  }
+
+  /**
+   * Attend l'apparition d'une modale absente de `before`.
+   * C'est le seul repérage fiable après un clic : on ignore ainsi tout ce qui
+   * était déjà ouvert avant.
+   */
+  function findNewDialog(before) {
+    return listDialogs().find((d) => !before.has(d)) || null;
+  }
+
+  /**
+   * Une modale ressemble-t-elle à une liste de personnes ?
+   * Sert de garde-fou si le clic a ouvert autre chose (visionneuse photo,
+   * menu contextuel…) plutôt que la liste des réactions.
+   */
+  function looksLikePeopleList(dialog) {
+    if (!dialog) return false;
+    const links = Array.from(dialog.querySelectorAll('a[href]')).filter((a) =>
+      profileIdFromHref(a.getAttribute('href'))
+    );
+    return links.length > 0;
   }
 
   /** Conteneur défilant d'une modale — c'est lui qu'il faut scroller, pas la page. */
@@ -261,7 +293,10 @@ FBAI.dom = (() => {
     findPosts,
     postKey,
     findReactionsButton,
+    listDialogs,
     currentDialog,
+    findNewDialog,
+    looksLikePeopleList,
     findScroller,
     findCloseButton,
     isInviteButton,
