@@ -38,6 +38,43 @@ Pour chaque publication, l'extension ouvre la liste des personnes qui ont réagi
 clique « Inviter » sur chaque ligne, fait défiler pour charger la suite, puis passe
 à la publication suivante. S'il y a 60 réactions, elle envoie les 60 invitations.
 
+## Vérifier avant d'envoyer quoi que ce soit
+
+Deux outils, dans la popup, permettent de s'assurer que tout fonctionne sur ta
+Page **sans envoyer une seule invitation**.
+
+### Test à blanc
+
+Le bouton vert **« Test à blanc — vérifier sans rien envoyer »** exécute le
+parcours complet : il ouvre chaque publication, ouvre la fenêtre des réactions,
+repère les boutons « Inviter », compte les personnes concernées — et ne clique
+sur aucun d'eux. Le panneau affiche un badge `TEST` et annonce à la fin :
+
+```
+Test à blanc terminé — 12 invitation(s) auraient été envoyées sur
+4 publication(s). Rien n'a été envoyé.
+```
+
+Ni le stockage ni l'historique des envois ne sont touchés, et les marques
+posées pendant la simulation sont effacées à la fin. Si ce chiffre est
+plausible, un vrai lancement enverra exactement ces invitations-là.
+
+### Diagnostic
+
+Le bouton **Diagnostic** décrit ce que l'extension voit réellement : pour
+chaque publication, les candidats trouvés pour ouvrir les réactions avec la
+mention `[CLIQUÉ]` sur celui qui serait retenu et `[repli 1]` sur les suivants ;
+pour la fenêtre ouverte, chaque libellé de bouton avec `[INVITER xN]` ou
+`[ignoré xN]`. Quand aucun candidat n'est trouvé, il liste les éléments écartés
+et le motif (`[action]`, `[lien]`, `[pas un compteur]`).
+
+Le rapport est **anonymisé** : les noms des personnes et leurs liens de profil
+sont remplacés par des étiquettes (`Personne 1`, `<NOM>`). Seule la structure,
+la seule utile au diagnostic, est conservée — il peut donc être partagé.
+
+Pour un rapport exploitable : ouvre d'abord manuellement la liste des réactions
+d'une publication, puis lance le diagnostic.
+
 ## Si l'extension n'envoie aucune invitation, ou n'ouvre aucune fenêtre
 
 Le compteur reste à 0 alors que des publications défilent ? Clique **Diagnostic**
@@ -96,6 +133,7 @@ le moteur.
 | Ne jamais réinviter | activé | Mémorise les profils déjà invités, y compris entre deux sessions. |
 | Arrêter si blocage | activé | Coupe tout dès que Facebook affiche un message de blocage. |
 | Traiter aussi les commentateurs | désactivé | Voir la limite ci-dessous. |
+| Test à blanc | bouton dédié | Parcours complet sans aucun envoi. |
 
 Le bouton **Oublier les personnes déjà invitées** efface la mémoire locale.
 
@@ -206,6 +244,18 @@ npm install
 npm test        # jsdom : repérage DOM, plafonds, rythme
 npm run e2e     # Chromium réel : parcours complet
 ```
+
+### Aucune position codée en dur
+
+Le code ne contient aucune coordonnée ni dimension figée. Les éléments sont
+trouvés par leur rôle ARIA, leur libellé et leur texte, puis **mesurés à
+l'exécution** avec `getBoundingClientRect` ; le point de clic est tiré au hasard
+à l'intérieur du rectangle réellement mesuré. Une largeur de fenêtre, un zoom
+ou une police différents ne changent donc rien.
+
+La seule heuristique dimensionnelle est le seuil de 28 px qui distingue une
+icône de réaction d'une image de contenu (`dom.js`, `hasSmallIcon`), et elle ne
+sert qu'à départager des candidats déjà retenus sur d'autres critères.
 
 ### Pourquoi un test en navigateur réel
 

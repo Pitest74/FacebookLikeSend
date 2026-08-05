@@ -18,6 +18,7 @@ FBAI.hud = (() => {
       <div class="fbai-head">
         <div class="fbai-dot"></div>
         <div class="fbai-title">FB Auto Invite</div>
+        <span class="fbai-badge" hidden>TEST</span>
         <button type="button" class="fbai-close" aria-label="Fermer FB Auto Invite">&times;</button>
       </div>
       <div class="fbai-body">
@@ -48,6 +49,7 @@ FBAI.hud = (() => {
       pause: root.querySelector('.fbai-pause'),
       stop: root.querySelector('.fbai-stop'),
       close: root.querySelector('.fbai-close'),
+      badge: root.querySelector('.fbai-badge'),
     };
 
     els.stop.addEventListener('click', () => handlers.onStop());
@@ -123,6 +125,7 @@ FBAI.hud = (() => {
     els.posts.textContent = state.posts ?? 0;
     els.skipped.textContent = state.skipped ?? 0;
     els.failed.textContent = state.failed ?? 0;
+    els.badge.hidden = !(state.config && state.config.dryRun);
 
     if (state.phase && state.phase !== els.phase.textContent) {
       // On archive le message sortant : la ligne courante est écrasée en

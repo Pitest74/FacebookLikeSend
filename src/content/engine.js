@@ -42,6 +42,10 @@ FBAI.engine = (() => {
     includeCommenters: false,
     skipAlreadyInvited: true,
     stopOnBlock: true,
+    // Test à blanc : tout se déroule normalement — ouverture des fenêtres,
+    // repérage des boutons — mais aucun clic « Inviter » n'est émis. Sert à
+    // vérifier que le parcours fonctionne sur sa propre Page sans rien envoyer.
+    dryRun: false,
   };
 
   const state = {
@@ -162,6 +166,7 @@ FBAI.engine = (() => {
    * net) ; le plafond journalier met fin à la session.
    */
   async function respectQuotas() {
+    if (config.dryRun) return true; // rien n'est envoyé : aucun plafond à tenir
     const usage = await store.getUsage();
 
     if (config.dailyCap > 0 && usage.lastDay >= config.dailyCap) {
@@ -210,6 +215,20 @@ FBAI.engine = (() => {
       state.skipped += 1;
       emit(`Déjà invité précédemment : ${person.name || person.id}`);
       return 'skipped';
+    }
+
+    if (config.dryRun) {
+      // On marque le bouton comme traité pour que la boucle progresse, mais
+      // aucun évènement n'est émis vers Facebook.
+      button.dataset.fbaiDone = '1';
+      state.invites += 1;
+      // Le cache est alimenté EN MÉMOIRE SEULEMENT : sans cela, une personne
+      // présente sur deux publications serait comptée deux fois et la
+      // prévision surestimerait ce qu'un vrai lancement enverrait. Rien n'est
+      // écrit dans le stockage : la simulation ne laisse aucune trace.
+      if (person.id) invitedCache.add(person.id);
+      emit(`[TEST À BLANC] Inviterait ${person.name || 'un contact'} (${state.invites}).`);
+      return 'invited';
     }
 
     emit(`Invitation de ${person.name || 'un contact'}…`);
@@ -503,7 +522,7 @@ FBAI.engine = (() => {
       invitedCache = config.skipAlreadyInvited ? await store.getInvited() : new Set();
 
       const usage = await store.getUsage();
-      if (config.dailyCap > 0 && usage.lastDay >= config.dailyCap) {
+      if (!config.dryRun && config.dailyCap > 0 && usage.lastDay >= config.dailyCap) {
         state.error = `Plafond des 24 h déjà atteint (${usage.lastDay}/${config.dailyCap}). Reviens plus tard.`;
         emit(state.error);
         return finish();
@@ -511,7 +530,11 @@ FBAI.engine = (() => {
       if (config.dailyCap > 0) {
         config.maxInvites = Math.min(config.maxInvites, config.dailyCap - usage.lastDay);
       }
-      emit(`Prêt — ${usage.lastDay} invitation(s) sur les dernières 24 h.`);
+      emit(
+        config.dryRun
+          ? 'TEST À BLANC — aucune invitation ne sera envoyée.'
+          : `Prêt — ${usage.lastDay} invitation(s) sur les dernières 24 h.`
+      );
 
       const processed = new Set();
       let barrenScrolls = 0;
@@ -563,9 +586,23 @@ FBAI.engine = (() => {
   function finish() {
     state.running = false;
     state.paused = false;
+
+    if (config.dryRun) {
+      // Les marques posées pendant la simulation empêcheraient un vrai
+      // lancement de retrouver ces mêmes boutons : on les retire.
+      document
+        .querySelectorAll('[data-fbai-done], [data-fbai-skip]')
+        .forEach((el) => {
+          delete el.dataset.fbaiDone;
+          delete el.dataset.fbaiSkip;
+        });
+    }
+
     const summary = state.error
-      ? `Arrêté — ${state.invites} invitation(s) envoyée(s). ${state.error}`
-      : `Terminé — ${state.invites} invitation(s) sur ${state.posts} publication(s).`;
+      ? `Arrêté — ${state.invites} ${config.dryRun ? 'prévue(s)' : 'envoyée(s)'}. ${state.error}`
+      : config.dryRun
+        ? `Test à blanc terminé — ${state.invites} invitation(s) auraient été envoyées sur ${state.posts} publication(s). Rien n'a été envoyé.`
+        : `Terminé — ${state.invites} invitation(s) sur ${state.posts} publication(s).`;
     emit(summary);
     return snapshot();
   }

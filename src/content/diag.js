@@ -2,12 +2,17 @@
  * Outil de diagnostic.
  *
  * Facebook ne rend pas la même interface à tout le monde : langue, ancienne ou
- * nouvelle version des Pages, tests A/B. Quand l'extension ne trouve rien à
- * cliquer, ce rapport dit exactement ce qu'elle voit — libellés réels des
- * boutons compris — au lieu de laisser deviner.
+ * nouvelle version des Pages, tests A/B. Ce rapport décrit exactement ce que
+ * l'extension voit sur la Page réelle — structure des éléments, libellés,
+ * et lequel serait cliqué — de sorte qu'on puisse calibrer le repérage sans
+ * jamais avoir besoin d'accéder au compte.
  *
  * Usage : ouvrir manuellement la liste des réactions d'une publication, puis
  * cliquer « Diagnostic » dans la popup.
+ *
+ * ANONYMISATION : le rapport est destiné à être copié-collé. Les noms des
+ * personnes et leurs liens de profil sont donc remplacés par des étiquettes
+ * (« Personne 1 »). La structure, seule utile au diagnostic, est conservée.
  */
 window.FBAI = window.FBAI || {};
 
@@ -15,92 +20,212 @@ FBAI.diag = (() => {
   const U = FBAI.utils;
   const D = FBAI.dom;
 
-  const MAX_BUTTONS = 60;
-  const clip = (s, n = 70) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const MAX_ELEMENTS = 40;
+  const clip = (s, n = 60) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-  /** Description courte d'un élément interactif. */
-  function describe(el) {
+  /* ------------------------------------------------------------------ */
+  /* Anonymisation                                                       */
+  /* ------------------------------------------------------------------ */
+
+  let pseudonymes = new Map();
+
+  /** Remplace un nom de personne par une étiquette stable. */
+  function anonyme(nom) {
+    const cle = (nom || '').trim().toLowerCase();
+    if (!cle) return '';
+    if (!pseudonymes.has(cle)) pseudonymes.set(cle, `Personne ${pseudonymes.size + 1}`);
+    return pseudonymes.get(cle);
+  }
+
+  /**
+   * Retire des libellés tout ce qui identifie quelqu'un.
+   * « Inviter Marie Dupont à aimer la Page » devient
+   * « Inviter <NOM> à aimer la Page » : la structure reste lisible, le nom part.
+   */
+  function nettoyer(texte, noms) {
+    let out = texte || '';
+    for (const nom of noms) {
+      if (nom && nom.length > 2) {
+        out = out.split(nom).join('<NOM>');
+      }
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Description d'un élément                                            */
+  /* ------------------------------------------------------------------ */
+
+  function decrire(el, noms) {
+    const r = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
     return {
-      texte: clip(U.text(el), 40),
-      aria: clip(el.getAttribute('aria-label') || '', 60),
       balise: el.tagName.toLowerCase(),
       role: el.getAttribute('role') || '',
-      reconnuInviter: D.isInviteButton(el),
+      aria: clip(nettoyer(el.getAttribute('aria-label') || '', noms)),
+      tabindex: el.getAttribute('tabindex') || '',
+      texte: clip(nettoyer(U.text(el), noms), 40),
+      taille: `${Math.round(r.width)}x${Math.round(r.height)}`,
+      curseur: style.cursor,
+      href: el.closest('a[href]') ? 'oui' : 'non',
+      images: el.querySelectorAll('img').length,
     };
   }
 
+  const ligne = (d, marque = '') =>
+    `  ${marque.padEnd(10)} <${d.balise}${d.role ? ` role=${d.role}` : ''}` +
+    `${d.tabindex ? ` tabindex=${d.tabindex}` : ''}>` +
+    ` texte="${d.texte}" aria="${d.aria}"` +
+    ` ${d.taille} curseur=${d.curseur} lien=${d.href} imgs=${d.images}`;
+
+  /* ------------------------------------------------------------------ */
+  /* Rapport                                                             */
+  /* ------------------------------------------------------------------ */
+
   function build() {
-    const lines = [];
-    const push = (s = '') => lines.push(s);
+    pseudonymes = new Map();
+    const L = [];
+    const push = (s = '') => L.push(s);
 
     push('=== FB Auto Invite — diagnostic ===');
-    push(`URL      : ${location.href}`);
-    push(`Langue   : ${document.documentElement.lang || '(non déclarée)'}`);
-    push(`Extension: ${chrome.runtime.getManifest().version}`);
+    push(`Extension : ${chrome.runtime.getManifest().version}`);
+    push(`Langue    : ${document.documentElement.lang || '(non déclarée)'}`);
+    push(`Fenêtre   : ${window.innerWidth}x${window.innerHeight}`);
+    push(`URL       : ${location.pathname}`);
+    push('');
+    push('Noms et liens de profil remplacés par des étiquettes.');
     push('');
 
-    /* --- Publications --------------------------------------------- */
+    /* --- Publications ---------------------------------------------- */
+
     const posts = D.findPosts();
-    push(`Publications détectées : ${posts.length}`);
-    posts.slice(0, 3).forEach((post, i) => {
-      const btn = D.findReactionsButton(post);
-      push(
-        `  post ${i + 1} : bouton réactions = ${
-          btn ? `"${clip(U.text(btn), 30)}" (aria="${clip(btn.getAttribute('aria-label') || '', 40)}")` : 'INTROUVABLE'
-        }`
-      );
-    });
+    push(`--- PUBLICATIONS DÉTECTÉES : ${posts.length} ---`);
     push('');
 
-    /* --- Modales ouvertes ------------------------------------------ */
+    posts.slice(0, 2).forEach((post, i) => {
+      const noms = D.findCommenterLinks(post).map((c) => c.name);
+      const candidats = D.findReactionsCandidates(post);
+
+      push(`Publication ${i + 1} — ${candidats.length} candidat(s) pour ouvrir les réactions`);
+
+      if (!candidats.length) {
+        push('  AUCUN CANDIDAT. Éléments cliquables examinés puis écartés :');
+        Array.from(post.querySelectorAll('[role="button"], button, [tabindex="0"]'))
+          .filter(U.isVisible)
+          .slice(0, 12)
+          .forEach((el) => {
+            const motif = D.isEngagementAction(el)
+              ? 'action'
+              : el.closest('a[href]')
+                ? 'lien'
+                : 'pas un compteur';
+            push(ligne(decrire(el, noms), `[${motif}]`));
+          });
+      } else {
+        candidats.forEach((el, rang) => {
+          push(ligne(decrire(el, noms), rang === 0 ? '[CLIQUÉ]' : `[repli ${rang}]`));
+        });
+      }
+
+      // Voisinage du candidat retenu : c'est là que se cachent les variantes
+      // de balisage d'une Page à l'autre.
+      if (candidats[0]) {
+        const zone = candidats[0].parentElement?.parentElement;
+        if (zone) {
+          push('  Voisinage du candidat retenu :');
+          Array.from(zone.querySelectorAll('[role="button"], button, a[role="link"], span'))
+            .filter(U.isVisible)
+            .slice(0, 8)
+            .forEach((el) => push(ligne(decrire(el, noms), '   ·')));
+        }
+      }
+      push('');
+    });
+
+    /* --- Fenêtres ouvertes ------------------------------------------ */
+
     const dialogs = D.listDialogs();
-    push(`Boîtes de dialogue ouvertes : ${dialogs.length}`);
+    push(`--- FENÊTRES OUVERTES : ${dialogs.length} ---`);
     dialogs.forEach((d, i) => {
-      push(`  dialog ${i + 1} : "${clip(U.text(d), 80)}"`);
-      push(`             liste de personnes = ${D.looksLikePeopleList(d)}`);
+      push(`  ${i + 1}. "${clip(U.text(d), 60)}" — liste de personnes : ${D.looksLikePeopleList(d)}`);
     });
     push('');
 
-    /* --- Contenu de la dernière modale ----------------------------- */
-    const target = dialogs[dialogs.length - 1];
-    if (!target) {
-      push('Aucune modale ouverte.');
-      push('→ Ouvre la liste des réactions d’une publication, puis relance le diagnostic.');
-      return lines.join('\n');
+    const cible = dialogs[dialogs.length - 1];
+    if (!cible) {
+      push('Aucune fenêtre ouverte.');
+      push('→ Ouvre la liste des réactions d’une publication (clic sur le');
+      push('  compteur 👍), puis relance le diagnostic : c’est le contenu de');
+      push('  cette fenêtre qui détermine si les invitations peuvent partir.');
+      return L.join('\n');
     }
 
-    const invites = D.findInviteButtons(target);
-    push(`Boutons « Inviter » reconnus dans la dernière modale : ${invites.length}`);
-    push(`Conteneur défilant trouvé : ${D.findScroller(target) !== target}`);
+    /* --- Contenu de la dernière fenêtre ----------------------------- */
+
+    const noms = Array.from(cible.querySelectorAll('a[href]'))
+      .map((a) => U.text(a))
+      .filter((n) => n.length > 2);
+    noms.forEach(anonyme);
+
+    const invitables = D.findInviteButtons(cible);
+    const scroller = D.findScroller(cible);
+
+    push('--- CONTENU DE LA DERNIÈRE FENÊTRE ---');
+    push(`Boutons « Inviter » reconnus : ${invitables.length}`);
+    push(`Conteneur défilant distinct   : ${scroller !== cible}`);
+    push(`Défilable                     : ${scroller.scrollHeight > scroller.clientHeight + 40}`);
     push('');
 
-    const all = Array.from(target.querySelectorAll('[role="button"], button, a[role="link"]'))
-      .filter(U.isVisible)
-      .map(describe);
+    const lignes = Array.from(cible.querySelectorAll('[role="listitem"], li'));
+    push(`Lignes de la liste : ${lignes.length}`);
+    push('');
 
-    // On ne garde que les libellés distincts : une liste de 60 personnes
-    // produit 60 fois le même bouton.
-    const seen = new Set();
-    const uniques = all.filter((b) => {
-      const key = `${b.texte}|${b.aria}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
+    const boutons = Array.from(
+      cible.querySelectorAll('[role="button"], button, a[role="link"]')
+    ).filter(U.isVisible);
+
+    // Un libellé revient autant de fois qu'il y a de personnes : on regroupe.
+    const groupes = new Map();
+    boutons.forEach((el) => {
+      const d = decrire(el, noms);
+      const cle = `${d.texte}|${d.aria}|${d.balise}|${d.role}`;
+      if (!groupes.has(cle)) {
+        groupes.set(cle, { d, n: 0, reconnu: D.isInviteButton(el) });
+      }
+      groupes.get(cle).n += 1;
     });
 
-    push(`Éléments cliquables : ${all.length} (${uniques.length} libellés distincts)`);
-    push('--- libellés distincts ---');
-    uniques.slice(0, MAX_BUTTONS).forEach((b) => {
-      push(
-        `  [${b.reconnuInviter ? 'INVITER' : '       '}] texte="${b.texte}" aria="${b.aria}" <${b.balise} role=${b.role}>`
-      );
-    });
-    if (uniques.length > MAX_BUTTONS) push(`  … et ${uniques.length - MAX_BUTTONS} autres`);
+    push(`Éléments cliquables : ${boutons.length} (${groupes.size} libellés distincts)`);
+    push('');
+    Array.from(groupes.values())
+      .slice(0, MAX_ELEMENTS)
+      .forEach((g) => push(ligne(g.d, g.reconnu ? `[INVITER x${g.n}]` : `[ignoré x${g.n}]`)));
 
-    return lines.join('\n');
+    if (groupes.size > MAX_ELEMENTS) {
+      push(`  … et ${groupes.size - MAX_ELEMENTS} autres libellés`);
+    }
+
+    push('');
+    push('--- VERDICT ---');
+    if (invitables.length > 0) {
+      push(`${invitables.length} personne(s) seraient invitées depuis cette fenêtre.`);
+    } else if (boutons.length === 0) {
+      push('Aucun élément cliquable : la fenêtre n’est pas celle des réactions,');
+      push('ou son contenu n’est pas encore chargé.');
+    } else {
+      push('Des boutons existent mais aucun n’est reconnu comme « Inviter ».');
+      push('Deux explications : toutes ces personnes suivent déjà la Page (les');
+      push('libellés ci-dessus le diront), ou leur libellé diffère de ceux');
+      push('connus — auquel cas ces lignes suffisent à les ajouter.');
+    }
+
+    return L.join('\n');
   }
 
-  /** Panneau superposé, sélectionnable, pour copier le rapport facilement. */
+  /* ------------------------------------------------------------------ */
+  /* Affichage                                                           */
+  /* ------------------------------------------------------------------ */
+
   function display(report) {
     document.getElementById('fbai-diag')?.remove();
 

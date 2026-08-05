@@ -383,6 +383,39 @@ async function main() {
     await page.close();
   }
 
+  /* === 7. Test à blanc : rien ne doit être envoyé ================= */
+
+  console.log('\n--- Test à blanc ---');
+  {
+    const page = await preparerPage(browser);
+
+    const blanc = await page.evaluate(async (config) => {
+      const etat = await window.FBAI.engine.run({ ...config, dryRun: true });
+      return {
+        prevues: etat.invites,
+        publications: etat.posts,
+        ouvertures: window.__OUVERTURES_MODALE.length,
+        // Le journal de la fausse page n'enregistre que les VRAIS clics.
+        reellementEnvoyees: window.__INVITATIONS_ENVOYEES.length,
+        clicsJaime: window.__CLICS_JAIME.length,
+        memoire: (window.__MEMOIRE.invitedProfiles || []).length,
+        historique: (window.__MEMOIRE.inviteHistory || []).length,
+        marquesRestantes: document.querySelectorAll('[data-fbai-done], [data-fbai-skip]').length,
+      };
+    }, CONFIG_RAPIDE);
+
+    check('le test à blanc compte les mêmes invitations qu’un vrai run', blanc.prevues, 10);
+    check('les fenêtres sont bien ouvertes et parcourues', blanc.ouvertures, 4);
+    check('AUCUNE invitation réellement envoyée', blanc.reellementEnvoyees, 0);
+    check('aucun clic sur « J’aime »', blanc.clicsJaime, 0);
+    check('la mémoire n’est pas polluée', blanc.memoire, 0);
+    check('l’historique des envois reste vide', blanc.historique, 0);
+    check('les marques de simulation sont nettoyées', blanc.marquesRestantes, 0);
+    console.log(`      → ${blanc.prevues} invitation(s) prévues, 0 envoyée`);
+
+    await page.close();
+  }
+
   await browser.close();
 
   console.log(failures === 0 ? '\nTous les tests passent.' : `\n${failures} échec(s).`);

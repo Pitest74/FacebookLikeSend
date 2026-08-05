@@ -148,6 +148,14 @@ el('close-panel').addEventListener('click', async () => {
   el('phase').textContent = 'Automatisation arrêtée et panneau fermé.';
 });
 
+el('dryrun').addEventListener('click', async () => {
+  await saveSettings();
+  el('phase').textContent = 'Test à blanc en cours…';
+  // Même parcours qu'un vrai lancement, mais aucun clic « Inviter » n'est émis.
+  const res = await send('POPUP_START', { config: { ...readSettings(), dryRun: true } });
+  if (!res) el('phase').textContent = 'Test à blanc impossible.';
+});
+
 el('diag').addEventListener('click', async () => {
   const res = await send('POPUP_DIAG');
   el('phase').textContent = res
