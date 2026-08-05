@@ -39,6 +39,13 @@ FBAI.dom = (() => {
    * role="article" pour ses publications. S'y fier seul faisait conclure
    * « aucune publication » sur un fil pourtant rempli.
    */
+  /** Nombre de boutons « J'aime » visibles dans un sous-arbre. */
+  function compterJaime(el) {
+    return Array.from(el.querySelectorAll('[role="button"], button')).filter(
+      (b) => isVisible(b) && i18n.isExactly(text(b), i18n.LIKE_LABELS)
+    ).length;
+  }
+
   function findPostsByActionRow() {
     const boutonsJaime = Array.from(document.querySelectorAll('[role="button"], button')).filter(
       (el) => isVisible(el) && i18n.isExactly(text(el), i18n.LIKE_LABELS)
@@ -59,9 +66,16 @@ FBAI.dom = (() => {
       if (!noeud) continue;
 
       // … puis encore un peu, pour englober le compteur de réactions qui se
-      // trouve juste au-dessus de la rangée.
+      // trouve juste au-dessus de la rangée. On s'arrête net avant un ancêtre
+      // qui contiendrait un second « J'aime » : il engloberait la publication
+      // voisine, et les deux n'en feraient plus qu'une.
       let extra = 0;
-      while (noeud.parentElement && extra < 4 && findReactionsCandidates(noeud).length === 0) {
+      while (
+        noeud.parentElement &&
+        extra < 4 &&
+        findReactionsCandidates(noeud).length === 0 &&
+        compterJaime(noeud.parentElement) <= 1
+      ) {
         noeud = noeud.parentElement;
         extra += 1;
       }
@@ -89,7 +103,13 @@ FBAI.dom = (() => {
     // Union des deux sources plutôt qu'un choix : une page peut mélanger des
     // publications marquées role="article" et d'autres qui ne le sont pas.
     // Ne garder qu'une seule source ferait disparaître les secondes.
-    const candidats = [...articles.filter(hasActionRow), ...findPostsByActionRow()];
+    // Une publication est qualifiée par sa rangée d'actions OU par la présence
+    // d'un compteur de réactions : exiger les deux rejetterait une publication
+    // dont la rangée n'est pas encore rendue.
+    const articlesUtiles = articles.filter(
+      (a) => hasActionRow(a) || findReactionsCandidates(a).length > 0
+    );
+    const candidats = [...articlesUtiles, ...findPostsByActionRow()];
 
     const tous = [];
     for (const el of candidats) {

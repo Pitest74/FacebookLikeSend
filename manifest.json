@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FB Auto Invite — Inviter les engagés à aimer la Page",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Parcourt les publications récentes de votre Page Facebook et invite automatiquement les personnes qui ont réagi ou commenté à aimer la Page.",
   "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": [

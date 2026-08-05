@@ -103,9 +103,17 @@ check('profil (profile.php?id=)', D.personOf(secondRow.querySelector('[role="but
 
 /* --- 3. Publications vs commentaires imbriqués -------------------- */
 
+// Une publication réaliste porte sa rangée « J'aime / Commenter / Partager » :
+// c'est elle qui la distingue d'un bloc quelconque marqué role="article".
+const RANGEE = `
+  <div role="button" aria-label="Réagir à cette publication : J’aime">J’aime</div>
+  <div role="button">Commenter</div>
+  <div role="button">Partager</div>`;
+
 window.document.body.innerHTML = `
   <div role="article">
     <a href="/MaPage/posts/123456">il y a 2 h</a>
+    ${RANGEE}
     <div role="article" aria-label="Commentaire de Sophie Bernard">
       <a href="/sophie.bernard">Sophie Bernard</a>
     </div>
@@ -115,9 +123,36 @@ window.document.body.innerHTML = `
   </div>
   <div role="article">
     <a href="/MaPage/posts/999">il y a 1 j</a>
+    ${RANGEE}
   </div>`;
 
 check('findPosts ignore les commentaires imbriqués', D.findPosts().length, 2);
+
+// Le cas rapporté : Facebook ne marque pas toujours ses publications.
+window.document.body.innerHTML = `
+  <div class="feed">
+    <div class="post"><a href="/MaPage/posts/555">hier</a>${RANGEE}</div>
+    <div class="post"><a href="/MaPage/posts/556">avant-hier</a>${RANGEE}</div>
+  </div>`;
+check('publications trouvées sans role="article"', D.findPosts().length, 2);
+check('un bloc sans rangée d’actions n’est pas une publication',
+  (() => {
+    window.document.body.innerHTML = '<div role="article"><span>rien du tout</span></div>';
+    return D.findPosts().length;
+  })(),
+  0);
+
+window.document.body.innerHTML = `
+  <div role="article">
+    <a href="/MaPage/posts/123456">il y a 2 h</a>
+    ${RANGEE}
+    <div role="article" aria-label="Commentaire de Sophie Bernard">
+      <a href="/sophie.bernard">Sophie Bernard</a>
+    </div>
+    <div role="article" aria-label="Commentaire de Luc Petit">
+      <a href="/profile.php?id=777">Luc Petit</a>
+    </div>
+  </div>`;
 check('postKey stable', D.postKey(D.findPosts()[0]), 'path:/MaPage/posts/123456');
 // Sans permalien, la clé dérive du texte : elle doit rester figée même quand
 // des commentaires se chargent ensuite dans la publication.
@@ -130,6 +165,7 @@ check('postKey figée après chargement de commentaires', D.postKey(noLink), key
 window.document.body.innerHTML = `
   <div role="article">
     <a href="/MaPage/posts/123456">il y a 2 h</a>
+    ${RANGEE}
     <div role="article" aria-label="Commentaire de Sophie Bernard">
       <a href="/sophie.bernard">Sophie Bernard</a>
     </div>
