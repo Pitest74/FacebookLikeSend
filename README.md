@@ -236,6 +236,18 @@ tests/e2e.test.js          Test de bout en bout dans un vrai Chromium
 tests/fixtures/            Réplique du DOM d'une Page Facebook
 ```
 
+### Comment une publication est reconnue
+
+Pas par `role="article"` : selon la version de la Page, Facebook ne l'utilise
+pas pour ses publications, et s'y fier seul faisait conclure « aucune
+publication » sur un fil pourtant rempli.
+
+Le repérage part de la **signature structurelle** d'une publication : un bloc
+qui contient à la fois un bouton « J'aime » et un bouton « Commenter ». Depuis
+ce bloc, on remonte jusqu'à englober le compteur de réactions. Les deux
+sources — `role="article"` et signature — sont fusionnées, car une même page
+peut mélanger les deux formes.
+
 ### Si Facebook change son interface
 
 Le code cible les rôles ARIA et les **libellés textuels**, pas les classes CSS —

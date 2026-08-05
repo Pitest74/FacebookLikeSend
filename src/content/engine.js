@@ -94,6 +94,37 @@ FBAI.engine = (() => {
   /* Journal persistant                                                  */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * État global de la page : ce qu'il faut pour comprendre pourquoi rien n'a
+   * été trouvé, sans avoir accès au compte.
+   */
+  function etatDeLaPage() {
+    const boutons = Array.from(document.querySelectorAll('[role="button"], button')).filter(
+      U.isVisible
+    );
+    const compte = (liste) =>
+      boutons.filter((b) => FBAI.i18n.isExactly(U.text(b), liste)).length;
+
+    return {
+      url: location.pathname,
+      hauteurPage: document.documentElement.scrollHeight,
+      articles: document.querySelectorAll('div[role="article"]').length,
+      articlesAvecRangeeActions: Array.from(document.querySelectorAll('div[role="article"]')).filter(
+        D.hasActionRow
+      ).length,
+      publicationsParSignature: D.findPostsByActionRow().length,
+      boutonsVisibles: boutons.length,
+      boutonsJaime: compte(FBAI.i18n.LIKE_LABELS),
+      boutonsCommenter: compte(FBAI.i18n.COMMENT_LABELS),
+      boutonsPartager: compte(FBAI.i18n.SHARE_LABELS),
+      // Un échantillon de libellés : si aucun ne ressemble à « J'aime »,
+      // c'est que la langue de l'interface n'est pas couverte.
+      echantillonLibelles: Array.from(new Set(boutons.map((b) => U.text(b).slice(0, 24))))
+        .filter(Boolean)
+        .slice(0, 25),
+    };
+  }
+
   /** Description compacte d'un élément, pour le journal. */
   function decrireElement(el) {
     if (!el || !el.isConnected) return null;
@@ -416,12 +447,15 @@ FBAI.engine = (() => {
     const candidats = D.findReactionsCandidates(article);
     if (!candidats.length) {
       journal('Aucun compteur de réactions sur cette publication — suivante.', {
+        publication: decrireElement(article),
+        rangeeActions: D.hasActionRow(article),
         cliquablesExamines: Array.from(
           article.querySelectorAll('[role="button"], button, [tabindex="0"]')
         )
           .filter(U.isVisible)
           .slice(0, 10)
           .map(decrireElement),
+        page: etatDeLaPage(),
       });
       // Une publication sans aucune réaction n'est PAS un échec : il n'y a
       // simplement personne à inviter. Ne compter ici gonflerait le compteur
@@ -638,6 +672,21 @@ FBAI.engine = (() => {
           : `Prêt — ${usage.lastDay} invitation(s) sur les dernières 24 h.`
       );
 
+      // Facebook rend son fil progressivement. Analyser la page dans la seconde
+      // qui suit le lancement revient à l'inspecter encore vide : c'est ce qui
+      // faisait conclure « aucune publication » sur un fil pourtant rempli.
+      emit('Attente du chargement du fil…');
+      const pret = await U.waitFor(() => D.findPosts().length > 0, {
+        timeout: 20000,
+        interval: 600,
+      });
+      if (!pret) {
+        journal('Aucune publication trouvée sur cette page.', etatDeLaPage());
+        return finish();
+      }
+      await U.sleep(U.randInt(900, 1800));
+      journal(`${D.findPosts().length} publication(s) détectée(s) au départ.`);
+
       const processed = new Set();
       let barrenScrolls = 0;
 
@@ -654,8 +703,8 @@ FBAI.engine = (() => {
         if (!next) {
           const grew = await loadMorePosts(posts.length);
           barrenScrolls = grew ? 0 : barrenScrolls + 1;
-          if (barrenScrolls >= 3) {
-            emit('Plus aucune publication à charger.');
+          if (barrenScrolls >= 2) {
+            journal('Plus aucune publication à charger.', { traitees: state.posts });
             break;
           }
           continue;

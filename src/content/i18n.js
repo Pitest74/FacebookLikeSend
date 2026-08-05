@@ -109,6 +109,11 @@ FBAI.i18n = {
     'view reactions',
   ],
 
+  /** Libellés exacts des trois actions d'une publication, pris séparément. */
+  LIKE_LABELS: ["j'aime", 'j’aime', 'like'],
+  COMMENT_LABELS: ['commenter', 'comment'],
+  SHARE_LABELS: ['partager', 'share'],
+
   /** Noms des réactions, dé-accentués : servent à identifier leurs icônes. */
   REACTION_NAMES: [
     "j'aime", 'j’aime', 'jaime', 'like',

@@ -16,9 +16,68 @@ FBAI.dom = (() => {
   /* ------------------------------------------------------------------ */
 
   /** Toutes les publications actuellement dans le DOM, dans l'ordre d'affichage. */
+  /**
+   * L'élément contient-il la rangée d'actions d'une publication ?
+   *
+   * « J'aime » ET « Commenter » côte à côte : c'est la signature d'une vraie
+   * publication, et elle ne dépend d'aucun attribut que Facebook fait varier.
+   */
+  function hasActionRow(el) {
+    const libelles = Array.from(el.querySelectorAll('[role="button"], button'))
+      .filter(isVisible)
+      .map((b) => text(b));
+    return (
+      libelles.some((t) => i18n.isExactly(t, i18n.LIKE_LABELS)) &&
+      libelles.some((t) => i18n.isExactly(t, i18n.COMMENT_LABELS))
+    );
+  }
+
+  /**
+   * Reconstitue les publications à partir de leur rangée d'actions.
+   *
+   * Repli indispensable : selon la version de la Page, Facebook n'utilise pas
+   * role="article" pour ses publications. S'y fier seul faisait conclure
+   * « aucune publication » sur un fil pourtant rempli.
+   */
+  function findPostsByActionRow() {
+    const boutonsJaime = Array.from(document.querySelectorAll('[role="button"], button')).filter(
+      (el) => isVisible(el) && i18n.isExactly(text(el), i18n.LIKE_LABELS)
+    );
+
+    const trouves = [];
+
+    for (const bouton of boutonsJaime) {
+      if (bouton.closest('div[role="dialog"]')) continue;
+
+      // On remonte jusqu'au plus petit bloc contenant toute la rangée…
+      let noeud = bouton.parentElement;
+      let depth = 0;
+      while (noeud && depth < 12 && !hasActionRow(noeud)) {
+        noeud = noeud.parentElement;
+        depth += 1;
+      }
+      if (!noeud) continue;
+
+      // … puis encore un peu, pour englober le compteur de réactions qui se
+      // trouve juste au-dessus de la rangée.
+      let extra = 0;
+      while (noeud.parentElement && extra < 4 && findReactionsCandidates(noeud).length === 0) {
+        noeud = noeud.parentElement;
+        extra += 1;
+      }
+
+      if (!trouves.some((t) => t.contains(noeud) || noeud.contains(t))) trouves.push(noeud);
+    }
+    return trouves;
+  }
+
+  /**
+   * Publications du fil, dans l'ordre d'affichage.
+   * On privilégie role="article" quand il désigne de vraies publications, et on
+   * retombe sur la signature structurelle sinon.
+   */
   function findPosts() {
-    const articles = Array.from(document.querySelectorAll('div[role="article"]'));
-    return articles.filter((a) => {
+    const articles = Array.from(document.querySelectorAll('div[role="article"]')).filter((a) => {
       // Les commentaires sont eux aussi des role="article" : on écarte ceux
       // qui sont imbriqués dans une autre publication.
       if (a.parentElement && a.parentElement.closest('div[role="article"]')) return false;
@@ -26,6 +85,23 @@ FBAI.dom = (() => {
       if (a.closest('div[role="dialog"]')) return false;
       return isVisible(a);
     });
+
+    // Union des deux sources plutôt qu'un choix : une page peut mélanger des
+    // publications marquées role="article" et d'autres qui ne le sont pas.
+    // Ne garder qu'une seule source ferait disparaître les secondes.
+    const candidats = [...articles.filter(hasActionRow), ...findPostsByActionRow()];
+
+    const tous = [];
+    for (const el of candidats) {
+      if (tous.some((t) => t === el || t.contains(el) || el.contains(t))) continue;
+      tous.push(el);
+    }
+
+    // Ordre d'affichage : le moteur traite les publications de haut en bas.
+    tous.sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+    );
+    return tous;
   }
 
   /**
@@ -147,8 +223,11 @@ FBAI.dom = (() => {
       if (!isVisible(el)) return false;
       if (el.closest('a[href]')) return false;
       if (isEngagementAction(el)) return false;
-      // L'élément doit appartenir à CETTE publication, pas à un commentaire.
-      return el.closest('div[role="article"]') === article;
+      // L'élément doit appartenir à CETTE publication et non à un commentaire
+      // imbriqué. Comparer à role="article" ne marche que si la publication en
+      // est un ; on écarte donc seulement ce qui est dans un article IMBRIQUÉ.
+      const proche = el.closest('div[role="article"]');
+      return !(proche && proche !== article && article.contains(proche));
     });
 
     const cliquable = (el) =>
@@ -406,6 +485,8 @@ FBAI.dom = (() => {
 
   return {
     findPosts,
+    hasActionRow,
+    findPostsByActionRow,
     postKey,
     findReactionsButton,
     findReactionsCandidates,

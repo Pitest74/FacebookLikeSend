@@ -173,6 +173,23 @@
           suite: [],
         },
         {
+          id: 'post-sans-role-article',
+          texte: 'Publication rendue sans role="article".',
+          permalink: '/LesPepitesDuChablais/posts/400007',
+          compteurAriaLabel: 'Voir qui a réagi à cette publication',
+          compte: '7',
+          vues: '410 vues',
+          // Reproduit le journal : la Page ne marque pas ses publications avec
+          // role="article". Seule la rangée « J'aime / Commenter / Partager »
+          // permet alors de les reconnaître.
+          sansRoleArticle: true,
+          personnes: [
+            person('Nicolas Faure', 'nicolas.faure', 'invite'),
+            person('Alice Perrin', 'alice.perrin', 'invite'),
+          ],
+          suite: [],
+        },
+        {
           id: 'post-sans-reaction',
           texte: 'Publication sans aucune réaction.',
           permalink: '/LesPepitesDuChablais/posts/400004',
@@ -190,7 +207,7 @@
 
       for (const post of POSTS) {
         const article = document.createElement('div');
-        article.setAttribute('role', 'article');
+        if (!post.sansRoleArticle) article.setAttribute('role', 'article');
         article.className = 'post';
         article.dataset.testid = post.id;
 
@@ -321,8 +338,10 @@
       document.addEventListener('click', (e) => {
         const declencheur = e.target.closest('[data-role="ouvrir-reactions"]');
         if (declencheur) {
-          const article = declencheur.closest('[role="article"]');
-          const post = POSTS.find((p) => p.id === article.dataset.testid);
+          // .post, et non [role="article"] : une publication de la réplique
+          // peut volontairement ne pas porter ce rôle.
+          const article = declencheur.closest('.post');
+          const post = article && POSTS.find((p) => p.id === article.dataset.testid);
           if (post && !ouverte) ouvrirReactions(post);
           return;
         }
@@ -330,7 +349,8 @@
         // en déclencher (cela ferait aimer la publication au nom de la Page).
         const jaime = e.target.closest('[aria-label^="Réagir"]');
         if (jaime) {
-          window.__CLICS_JAIME.push(jaime.closest('[role="article"]').dataset.testid);
+          const bloc = jaime.closest('.post');
+          if (bloc) window.__CLICS_JAIME.push(bloc.dataset.testid);
         }
       });
     </script>
