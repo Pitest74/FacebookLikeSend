@@ -163,9 +163,53 @@ el('diag').addEventListener('click', async () => {
     : 'Diagnostic impossible.';
 });
 
+/** Met le journal en forme lisible : une entrée par bloc, détails indentés. */
+function formaterJournal(journal) {
+  const lignes = [
+    '=== FB Auto Invite — journal d’exécution ===',
+    `Généré le ${new Date().toLocaleString('fr-FR')}`,
+    `${journal.length} entrée(s)`,
+    '',
+  ];
+
+  for (const e of journal) {
+    const heure = new Date(e.t).toLocaleTimeString('fr-FR');
+    lignes.push(`[${heure}] pub ${e.publication} | ${e.invitations} invit. | ${e.echecs} échec(s)`);
+    lignes.push(`  ${e.message}`);
+    if (e.details) {
+      JSON.stringify(e.details, null, 2)
+        .split('\n')
+        .forEach((l) => lignes.push(`    ${l}`));
+    }
+    lignes.push('');
+  }
+  return lignes.join('\n');
+}
+
+el('export-log').addEventListener('click', async () => {
+  const res = await send('POPUP_LOG');
+  const journal = res?.response?.journal || [];
+
+  if (!journal.length) {
+    el('phase').textContent = 'Journal vide — lance d’abord un test à blanc.';
+    return;
+  }
+
+  // Téléchargement via un Blob : aucune permission supplémentaire requise.
+  const blob = new Blob([formaterJournal(journal)], { type: 'text/plain;charset=utf-8' });
+  const lien = document.createElement('a');
+  lien.href = URL.createObjectURL(blob);
+  lien.download = `fb-auto-invite-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+  lien.click();
+  setTimeout(() => URL.revokeObjectURL(lien.href), 10000);
+
+  el('phase').textContent = `Journal téléchargé (${journal.length} entrées).`;
+});
+
 el('reset-memory').addEventListener('click', async () => {
   await chrome.storage.local.remove(['invitedProfiles', 'inviteHistory']);
-  el('phase').textContent = 'Mémoire des invitations effacée.';
+  await send('POPUP_CLEAR_LOG');
+  el('phase').textContent = 'Mémoire et journal effacés.';
 });
 
 // Mises à jour poussées en direct par le content script.

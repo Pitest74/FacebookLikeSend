@@ -1,6 +1,6 @@
 {
   "name": "fb-auto-invite",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Extension Chrome qui invite les personnes ayant réagi ou commenté les publications d'une Page Facebook à aimer cette Page.",
   "scripts": {

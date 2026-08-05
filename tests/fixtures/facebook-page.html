@@ -157,6 +157,22 @@
           suite: [],
         },
         {
+          id: 'post-sans-href',
+          texte: 'Fenêtre dont les noms ne sont pas des liens href.',
+          permalink: '/LesPepitesDuChablais/posts/400006',
+          compteurAriaLabel: 'Voir qui a réagi à cette publication',
+          compte: '2',
+          vues: '75 vues',
+          // Reproduit la capture : la Page elle-même et une abonnée, aucun
+          // bouton « Inviter », et surtout AUCUN <a href> sur les noms.
+          sansHref: true,
+          personnes: [
+            person('Les Pépites du Chablais', 'lespepites', 'suivi'),
+            person('Christelle Frezier', 'christelle.frezier', 'suivi'),
+          ],
+          suite: [],
+        },
+        {
           id: 'post-sans-reaction',
           texte: 'Publication sans aucune réaction.',
           permalink: '/LesPepitesDuChablais/posts/400004',
@@ -224,21 +240,29 @@
 
       let ouverte = null;
 
-      function ligne(p) {
+      function ligne(p, sansHref) {
         const row = document.createElement('div');
         row.className = 'row';
-        row.setAttribute('role', 'listitem');
+        // Sur certaines Pages, Facebook n'émet ni role="listitem" ni <a href>.
+        if (!sansHref) row.setAttribute('role', 'listitem');
 
         const libelle =
           p.state === 'invite' ? 'Inviter' : p.state === 'suivi' ? 'Suivi(e)' : 'Invité';
 
-        row.innerHTML = `
-          <div class="avatar"></div>
-          <a href="/${p.slug}">${p.name}</a>
-          <button class="pill" ${p.state !== 'invite' ? 'data-state="done"' : ''}>${libelle}</button>`;
+        const nom = sansHref
+          ? `<div role="link" tabindex="0">${p.name}</div>`
+          : `<a href="/${p.slug}">${p.name}</a>`;
+
+        // Sans href, les personnes déjà abonnées n'ont aucun bouton du tout.
+        const pastille =
+          sansHref && p.state !== 'invite'
+            ? ''
+            : `<button class="pill" ${p.state !== 'invite' ? 'data-state="done"' : ''}>${libelle}</button>`;
+
+        row.innerHTML = `<div class="avatar"></div>${nom}${pastille}`;
 
         const bouton = row.querySelector('button');
-        if (p.state === 'invite') {
+        if (bouton && p.state === 'invite') {
           // Facebook remplace le libellé par « Invité » après l'envoi.
           bouton.addEventListener('click', () => {
             bouton.textContent = 'Invité';
@@ -266,7 +290,7 @@
           <div class="modal-list"></div>`;
 
         const liste = modal.querySelector('.modal-list');
-        post.personnes.forEach((p) => liste.appendChild(ligne(p)));
+        post.personnes.forEach((p) => liste.appendChild(ligne(p, post.sansHref)));
 
         // Chargement paresseux du reste de la liste, comme Facebook.
         let suiteChargee = false;
@@ -274,7 +298,7 @@
           if (suiteChargee || !post.suite.length) return;
           if (liste.scrollTop + liste.clientHeight >= liste.scrollHeight - 40) {
             suiteChargee = true;
-            setTimeout(() => post.suite.forEach((p) => liste.appendChild(ligne(p))), 150);
+            setTimeout(() => post.suite.forEach((p) => liste.appendChild(ligne(p, post.sansHref))), 150);
           }
         });
 

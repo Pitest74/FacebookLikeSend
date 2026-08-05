@@ -147,16 +147,16 @@ async function main() {
       };
     });
 
-    check('publications détectées', reperes.nbPosts, 5);
+    check('publications détectées', reperes.nbPosts, 6);
     check('compteur trouvé sur la publication à 435 réactions',
       reperes.boutons[0] && reperes.boutons[0].texte, '435');
     check('compteur trouvé sur la publication à 4 réactions',
       reperes.boutons[1] && reperes.boutons[1].texte, '4');
     check('compteur trouvé quand les pictogrammes sont du texte',
       reperes.boutons[3] && reperes.boutons[3].texte.replace(/\s+/g, ' ').trim(), '👍❤️ 88');
-    check('publication sans réaction : aucun bouton', reperes.boutons[4], null);
+    check('publication sans réaction : aucun bouton', reperes.boutons[5], null);
     check('un seul candidat par widget (pas de spans imbriqués en double)',
-      reperes.candidats, [1, 1, 1, 1, 0]);
+      reperes.candidats, [1, 1, 1, 1, 1, 0]);
     check('le volet de notifications compte comme dialogue', reperes.dialoguesOuverts, 1);
 
     // Le point visé doit tomber sur le compteur, pas sur autre chose.
@@ -246,11 +246,14 @@ async function main() {
       ['Claire Dumont', 'Nadia Lefevre', 'Hugo Marchand']);
     check('doublons entre deux publications écartés',
       bilan.envoyees.filter((n) => n === 'Véronique Brandini').length, 1);
-    check('les 4 publications avec réactions ont été ouvertes',
-      bilan.ouvertures, ['post-435', 'post-4', 'post-tout-grise', 'post-emoji-texte']);
+    check('les 5 publications avec réactions ont été ouvertes',
+      bilan.ouvertures,
+      ['post-435', 'post-4', 'post-tout-grise', 'post-emoji-texte', 'post-sans-href']);
     check('aucun clic sur « J’aime »', bilan.clicsJaime, []);
     check('aucune fenêtre laissée ouverte', bilan.modalesRestantes, 0);
     check('aucun échec de confirmation', bilan.echecs, 0);
+    check('une publication sans réaction n’est pas comptée comme un échec',
+      bilan.ouvertures.includes('post-sans-reaction'), false);
 
     // Personne de déjà grisé ne doit avoir été invité.
     const interdits = ['Catherine Coeurdevey', 'Guillaume Bovet', 'Anne Girard', 'Yves Rolland'];
@@ -261,7 +264,9 @@ async function main() {
     const doublons = bilan.envoyees.filter((n, i) => bilan.envoyees.indexOf(n) !== i);
     check('aucun doublon dans la même session', doublons, []);
 
-    check('échecs d’ouverture signalés', bilan.echecs, 0);
+    // Le cas de la capture : fenêtre sans <a href>, sans bouton « Inviter ».
+    // Elle doit être RECONNUE et parcourue, jamais rejetée.
+    check('aucun échec : la fenêtre sans href est bien reconnue', bilan.echecs, 0);
     check('mémoire des profils alimentée', bilan.memoire, bilan.invitations);
     check('historique des envois alimenté', bilan.historique, bilan.invitations);
 
@@ -405,7 +410,7 @@ async function main() {
     }, CONFIG_RAPIDE);
 
     check('le test à blanc compte les mêmes invitations qu’un vrai run', blanc.prevues, 10);
-    check('les fenêtres sont bien ouvertes et parcourues', blanc.ouvertures, 4);
+    check('les fenêtres sont bien ouvertes et parcourues', blanc.ouvertures, 5);
     check('AUCUNE invitation réellement envoyée', blanc.reellementEnvoyees, 0);
     check('aucun clic sur « J’aime »', blanc.clicsJaime, 0);
     check('la mémoire n’est pas polluée', blanc.memoire, 0);

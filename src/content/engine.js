@@ -90,6 +90,75 @@ FBAI.engine = (() => {
     });
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Journal persistant                                                  */
+  /* ------------------------------------------------------------------ */
+
+  /** Description compacte d'un élément, pour le journal. */
+  function decrireElement(el) {
+    if (!el || !el.isConnected) return null;
+    const r = el.getBoundingClientRect();
+    return {
+      balise: el.tagName.toLowerCase(),
+      role: el.getAttribute('role') || '',
+      aria: (el.getAttribute('aria-label') || '').slice(0, 70),
+      texte: U.text(el).slice(0, 50),
+      taille: `${Math.round(r.width)}x${Math.round(r.height)}`,
+      curseur: window.getComputedStyle(el).cursor,
+      dansUnLien: !!el.closest('a[href]'),
+    };
+  }
+
+  /** Structure d'une fenêtre : ce qu'il faut pour comprendre un rejet. */
+  function decrireDialog(dialog) {
+    if (!dialog) return null;
+    const boutons = Array.from(
+      dialog.querySelectorAll('[role="button"], button, a[role="link"]')
+    ).filter(U.isVisible);
+
+    // Libellés distincts : une liste de 60 personnes répète le même bouton.
+    const libelles = new Map();
+    boutons.forEach((b) => {
+      const cle = `${U.text(b).slice(0, 30)}|${(b.getAttribute('aria-label') || '').slice(0, 40)}`;
+      libelles.set(cle, (libelles.get(cle) || 0) + 1);
+    });
+
+    return {
+      titre: U.text(dialog).slice(0, 90),
+      reconnueCommeListe: D.looksLikePeopleList(dialog),
+      boutonsInviter: D.findInviteButtons(dialog).length,
+      lignes: dialog.querySelectorAll('[role="listitem"], li').length,
+      liensProfil: Array.from(dialog.querySelectorAll('a[href]')).filter((a) =>
+        U.profileIdFromHref(a.getAttribute('href'))
+      ).length,
+      liensSansHref: dialog.querySelectorAll('[role="link"]').length,
+      images: dialog.querySelectorAll('img, image, svg').length,
+      libelles: Array.from(libelles.entries())
+        .slice(0, 20)
+        .map(([cle, n]) => `${cle} x${n}`),
+    };
+  }
+
+  /**
+   * Message affiché ET consigné dans le journal persistant.
+   * Réservé aux évènements qui expliquent un résultat : les étapes de routine
+   * et les comptes à rebours ne sont pas enregistrés, pour garder un journal
+   * lisible.
+   */
+  function journal(message, details) {
+    emit(message);
+    store
+      .appendLog({
+        message,
+        publication: state.posts,
+        invitations: state.invites,
+        echecs: state.failed,
+        url: location.pathname,
+        details: details || null,
+      })
+      .catch(() => {});
+  }
+
   /**
    * Point de contrôle traversé avant chaque action : pause manuelle, arrêt
    * demandé, et surtout onglet passé en arrière-plan.
@@ -346,7 +415,17 @@ FBAI.engine = (() => {
   async function processReactions(article) {
     const candidats = D.findReactionsCandidates(article);
     if (!candidats.length) {
-      emit('Aucun compteur de réactions sur cette publication — suivante.');
+      journal('Aucun compteur de réactions sur cette publication — suivante.', {
+        cliquablesExamines: Array.from(
+          article.querySelectorAll('[role="button"], button, [tabindex="0"]')
+        )
+          .filter(U.isVisible)
+          .slice(0, 10)
+          .map(decrireElement),
+      });
+      // Une publication sans aucune réaction n'est PAS un échec : il n'y a
+      // simplement personne à inviter. Ne compter ici gonflerait le compteur
+      // d'échecs et laisserait croire à un dysfonctionnement.
       return false;
     }
 
@@ -381,29 +460,49 @@ FBAI.engine = (() => {
         // Si un autre élément occupait ces pixels, le dire : c'est un calque de
         // Facebook (ou une fenêtre restée ouverte) qui masque la cible, et non
         // un problème de repérage.
-        emit(
+        journal(
           clic && clic.recouvert
             ? `Cible masquée par un calque (essai ${i + 1}/${essais} — « ${quoi} »).`
-            : `Le compteur n’a rien ouvert (essai ${i + 1}/${essais} — « ${quoi} »).`
+            : `Le compteur n’a rien ouvert (essai ${i + 1}/${essais} — « ${quoi} »).`,
+          { candidat: decrireElement(bouton) }
         );
         continue;
       }
 
       await U.sleep(U.randInt(800, 1800)); // on parcourt la liste des yeux
 
-      if (!D.looksLikePeopleList(dialog)) {
-        emit('La fenêtre ouverte n’est pas une liste de personnes — suivante.');
-        await closeDialog(dialog);
-        continue;
+      // On NE rejette PLUS la fenêtre ici. Le contrôle « est-ce une liste de
+      // personnes » a rejeté de vraies listes de réactions dont les noms ne
+      // sont pas des <a href> — c'est le cas d'une partie des Pages. Parcourir
+      // une fenêtre pour rien ne coûte que quelques secondes ; rater une liste
+      // valide coûte toutes les invitations de la publication.
+      const reconnue = D.looksLikePeopleList(dialog);
+      if (!reconnue) {
+        journal(
+          'Fenêtre au balisage inhabituel — je la parcours quand même.',
+          decrireDialog(dialog)
+        );
+      } else {
+        emit('Liste des réactions ouverte.');
       }
 
-      emit('Liste des réactions ouverte.');
+      const avantInvites = state.invites;
       await inviteEveryoneIn(dialog);
+
+      if (state.invites === avantInvites) {
+        journal(
+          'Aucune personne à inviter dans cette fenêtre — toutes suivent déjà la Page, ou aucun bouton n’a été reconnu.',
+          decrireDialog(dialog)
+        );
+      }
+
       await closeDialog(dialog);
       return true;
     }
 
-    emit('Impossible d’ouvrir la liste des réactions — publication suivante.');
+    journal('Impossible d’ouvrir la liste des réactions — publication suivante.', {
+      candidats: candidats.slice(0, 3).map(decrireElement),
+    });
     state.failed += 1;
     return false;
   }
@@ -516,7 +615,10 @@ FBAI.engine = (() => {
       onClose: () => shutdown('Fermé par l’utilisateur.'),
     });
     armerSortieDePage();
-    emit('Démarrage…');
+    journal(
+      config.dryRun ? '=== DÉBUT — TEST À BLANC ===' : '=== DÉBUT DE SESSION ===',
+      { config, fenetre: `${window.innerWidth}x${window.innerHeight}`, langue: document.documentElement.lang }
+    );
 
     try {
       invitedCache = config.skipAlreadyInvited ? await store.getInvited() : new Set();
@@ -603,7 +705,7 @@ FBAI.engine = (() => {
       : config.dryRun
         ? `Test à blanc terminé — ${state.invites} invitation(s) auraient été envoyées sur ${state.posts} publication(s). Rien n'a été envoyé.`
         : `Terminé — ${state.invites} invitation(s) sur ${state.posts} publication(s).`;
-    emit(summary);
+    journal(summary);
     return snapshot();
   }
 

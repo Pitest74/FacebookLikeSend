@@ -75,6 +75,17 @@ la seule utile au diagnostic, est conservée — il peut donc être partagé.
 Pour un rapport exploitable : ouvre d'abord manuellement la liste des réactions
 d'une publication, puis lance le diagnostic.
 
+## Journal d'exécution
+
+Le bouton **« Télécharger le journal (.txt) »** produit un fichier retraçant la
+session : chaque publication, chaque fenêtre ouverte, chaque échec — avec, pour
+les échecs, la structure exacte de ce que l'extension a vu (libellés des
+boutons, nombre de lignes, présence de liens de profil). Le journal est
+persistant : il survit au rechargement de la page.
+
+C'est ce fichier qu'il faut joindre quand quelque chose ne marche pas. Il
+contient tout ce qu'il faut pour diagnostiquer sans avoir accès au compte.
+
 ## Si l'extension n'envoie aucune invitation, ou n'ouvre aucune fenêtre
 
 Le compteur reste à 0 alors que des publications défilent ? Clique **Diagnostic**

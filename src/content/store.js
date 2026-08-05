@@ -9,6 +9,8 @@
 window.FBAI = window.FBAI || {};
 
 FBAI.store = (() => {
+  const LOG_KEY = 'runLog';
+  const MAX_LOG = 600;
   const INVITED_KEY = 'invitedProfiles';
   const HISTORY_KEY = 'inviteHistory';
   const MAX_REMEMBERED = 20000;
@@ -83,7 +85,32 @@ FBAI.store = (() => {
     await chrome.storage.local.remove(HISTORY_KEY);
   }
 
+  /* --- Journal d'exécution ------------------------------------------ */
+
+  /**
+   * Journal persistant : il survit au rechargement de la page et à la
+   * fermeture du navigateur. C'est lui qui permet de comprendre après coup
+   * pourquoi une publication n'a rien donné, sans avoir à reproduire le cas.
+   */
+  async function appendLog(entree) {
+    const data = await chrome.storage.local.get(LOG_KEY);
+    const journal = data[LOG_KEY] || [];
+    journal.push({ t: new Date().toISOString(), ...entree });
+    if (journal.length > MAX_LOG) journal.splice(0, journal.length - MAX_LOG);
+    await chrome.storage.local.set({ [LOG_KEY]: journal });
+  }
+
+  async function getLog() {
+    const data = await chrome.storage.local.get(LOG_KEY);
+    return data[LOG_KEY] || [];
+  }
+
+  const clearLog = () => chrome.storage.local.remove(LOG_KEY);
+
   return {
+    appendLog,
+    getLog,
+    clearLog,
     getInvited,
     addInvited,
     clearInvited,

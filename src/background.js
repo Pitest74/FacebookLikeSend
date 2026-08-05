@@ -55,7 +55,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   // Commandes venues de la popup.
-  if (['POPUP_START', 'POPUP_STOP', 'POPUP_PAUSE', 'POPUP_STATE', 'POPUP_DIAG', 'POPUP_CLOSE'].includes(message?.type)) {
+  if (['POPUP_START', 'POPUP_STOP', 'POPUP_PAUSE', 'POPUP_STATE', 'POPUP_DIAG', 'POPUP_CLOSE', 'POPUP_LOG', 'POPUP_CLEAR_LOG'].includes(message?.type)) {
     (async () => {
       const tab = await findFacebookTab();
       if (!tab) {
@@ -73,6 +73,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         POPUP_STATE: { type: 'FBAI_STATE' },
         POPUP_DIAG: { type: 'FBAI_DIAG' },
         POPUP_CLOSE: { type: 'FBAI_CLOSE' },
+        POPUP_LOG: { type: 'FBAI_LOG' },
+        POPUP_CLEAR_LOG: { type: 'FBAI_CLEAR_LOG' },
       }[message.type];
 
       try {

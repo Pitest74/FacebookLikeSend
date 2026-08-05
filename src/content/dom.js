@@ -232,10 +232,31 @@ FBAI.dom = (() => {
    */
   function looksLikePeopleList(dialog) {
     if (!dialog) return false;
-    const links = Array.from(dialog.querySelectorAll('a[href]')).filter((a) =>
+
+    // Un bouton d'invitation tranche à lui seul.
+    if (findInviteButtons(dialog).length > 0) return true;
+
+    // Des liens de profil classiques.
+    const liens = Array.from(dialog.querySelectorAll('a[href]')).filter((a) =>
       profileIdFromHref(a.getAttribute('href'))
     );
-    return links.length > 0;
+    if (liens.length > 0) return true;
+
+    // Facebook n'utilise PAS toujours <a href> pour les noms : selon la version
+    // de la Page, une ligne est un div[role="link"] ou un simple span cliquable.
+    // Exiger un href rejetait des listes de réactions parfaitement valides.
+    if (dialog.querySelectorAll('[role="listitem"], li').length > 0) return true;
+    if (dialog.querySelectorAll('[role="link"]').length >= 2) return true;
+
+    // Des photos de profil : une liste de personnes en affiche toujours.
+    const avatars = Array.from(dialog.querySelectorAll('image, img, svg')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width >= 24 && r.width <= 64 && Math.abs(r.width - r.height) <= 6;
+    });
+    if (avatars.length >= 2) return true;
+
+    // Dernier recours : l'en-tête de la fenêtre annonce des réactions.
+    return i18n.contains(text(dialog).slice(0, 120), i18n.REACTIONS_DIALOG_HINTS);
   }
 
   /** Conteneur défilant d'une modale — c'est lui qu'il faut scroller, pas la page. */
