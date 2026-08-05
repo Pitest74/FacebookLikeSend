@@ -142,20 +142,25 @@ async function main() {
             })(),
           };
         }),
+        candidats: posts.map((p) => D.findReactionsCandidates(p).length),
         dialoguesOuverts: D.listDialogs().length,
       };
     });
 
-    check('publications détectées', reperes.nbPosts, 4);
+    check('publications détectées', reperes.nbPosts, 5);
     check('compteur trouvé sur la publication à 435 réactions',
       reperes.boutons[0] && reperes.boutons[0].texte, '435');
     check('compteur trouvé sur la publication à 4 réactions',
       reperes.boutons[1] && reperes.boutons[1].texte, '4');
-    check('publication sans réaction : aucun bouton', reperes.boutons[3], null);
+    check('compteur trouvé quand les pictogrammes sont du texte',
+      reperes.boutons[3] && reperes.boutons[3].texte.replace(/\s+/g, ' ').trim(), '👍❤️ 88');
+    check('publication sans réaction : aucun bouton', reperes.boutons[4], null);
+    check('un seul candidat par widget (pas de spans imbriqués en double)',
+      reperes.candidats, [1, 1, 1, 1, 0]);
     check('le volet de notifications compte comme dialogue', reperes.dialoguesOuverts, 1);
 
     // Le point visé doit tomber sur le compteur, pas sur autre chose.
-    reperes.boutons.slice(0, 3).forEach((b, i) => {
+    reperes.boutons.slice(0, 4).forEach((b, i) => {
       checkTrue(`point de clic sur le compteur (publication ${i + 1})`,
         b && b.cibleAuCentre === 'compteur');
     });
@@ -232,15 +237,17 @@ async function main() {
     // défilement = 8. Les 2 invitables de la publication à 4 réactions
     // (Véronique Brandini, Marcel Burlet) sont les MÊMES personnes : l'anti-
     // doublon les écarte. Le total attendu est donc 8, pas 10.
+    // 8 sur la publication à 435 réactions (5 visibles + 3 au défilement),
+    // plus Émile Rousseau et Fanny Colin sur celle aux pictogrammes texte.
     check('toutes les personnes invitables, chargement progressif compris',
-      bilan.invitations, 8);
+      bilan.invitations, 10);
     check('personnes chargées au défilement bien invitées',
       ['Claire Dumont', 'Nadia Lefevre', 'Hugo Marchand'].filter((n) => bilan.envoyees.includes(n)),
       ['Claire Dumont', 'Nadia Lefevre', 'Hugo Marchand']);
     check('doublons entre deux publications écartés',
       bilan.envoyees.filter((n) => n === 'Véronique Brandini').length, 1);
-    check('les 3 publications avec réactions ont été ouvertes',
-      bilan.ouvertures, ['post-435', 'post-4', 'post-tout-grise']);
+    check('les 4 publications avec réactions ont été ouvertes',
+      bilan.ouvertures, ['post-435', 'post-4', 'post-tout-grise', 'post-emoji-texte']);
     check('aucun clic sur « J’aime »', bilan.clicsJaime, []);
     check('aucune fenêtre laissée ouverte', bilan.modalesRestantes, 0);
     check('aucun échec de confirmation', bilan.echecs, 0);
@@ -254,6 +261,7 @@ async function main() {
     const doublons = bilan.envoyees.filter((n, i) => bilan.envoyees.indexOf(n) !== i);
     check('aucun doublon dans la même session', doublons, []);
 
+    check('échecs d’ouverture signalés', bilan.echecs, 0);
     check('mémoire des profils alimentée', bilan.memoire, bilan.invitations);
     check('historique des envois alimenté', bilan.historique, bilan.invitations);
 

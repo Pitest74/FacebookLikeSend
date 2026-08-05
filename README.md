@@ -50,10 +50,12 @@ Pour le rapport le plus utile, ouvre d'abord **manuellement** la liste des
 réactions d'une publication, puis lance le diagnostic. Le bouton « Copier » met
 tout le rapport dans le presse-papier.
 
-Le panneau annonce désormais explicitement l'échec d'ouverture — « Le compteur
-n'a rien ouvert (essai 1/3) » — au lieu de passer silencieusement à la
-publication suivante. L'extension essaie jusqu'à trois éléments par publication
-avant d'abandonner.
+Le panneau flottant affiche quatre compteurs (invitations, publications,
+ignorés, **échecs**) et conserve les **quatre derniers messages** sous la ligne
+courante. Un échec d'ouverture y est nommé — « Le compteur n'a rien ouvert
+(essai 1/3 — « 435 ») », ou « Cible masquée par un calque » — au lieu d'être
+écrasé par l'étape suivante. L'extension essaie jusqu'à trois éléments distincts
+par publication avant d'abandonner.
 
 Les causes les plus fréquentes :
 
@@ -216,8 +218,12 @@ sans `aria-label`, fenêtre avec boutons « Inviter » et « Suivi(e) », liste
 chargée progressivement au défilement, volet de notifications en `role="dialog"`,
 et un bouton « J'aime » dont l'`aria-label` contient « Réagir ».
 
-Ce dernier piège est celui qui a mis au jour le défaut le plus grave de la
-v1.2.0 : dé-accentué, « réagir » donne « reagir », qui contient « reagi » — le
+La réplique couvre aussi la variante où Facebook rend les pictogrammes **en
+texte** dans le même nœud que le nombre (« 👍❤️ 88 ») plutôt qu'en images : le
+compteur était alors rejeté et la publication déclarée sans réactions.
+
+Ce piège du bouton « J'aime » est celui qui a mis au jour le défaut le plus
+grave de la v1.2.0 : dé-accentué, « réagir » donne « reagir », qui contient « reagi » — le
 fragment servant à repérer le compteur de réactions. L'extension cliquait donc
 « J'aime » et aimait les publications au nom de la Page, sans jamais ouvrir la
 moindre fenêtre. Le test l'a détecté immédiatement ; aucun test jsdom ne

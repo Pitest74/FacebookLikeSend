@@ -92,8 +92,9 @@ FBAI.engine = (() => {
    * Renvoie false s'il faut interrompre.
    */
   async function checkpoint() {
-    await H.waitForeground(() =>
-      emit('Onglet en arrière-plan — en attente de ton retour sur la page.')
+    await H.waitForeground(
+      () => emit('Onglet en arrière-plan — en attente de ton retour sur la page.'),
+      () => state.stopRequested
     );
 
     while (state.paused && !state.stopRequested) {
@@ -348,7 +349,7 @@ FBAI.engine = (() => {
       // ce repère, on prendrait le volet des notifications pour la liste des
       // réactions, et on n'y trouverait évidemment aucun « Inviter ».
       const avant = new Set(D.listDialogs());
-      await H.click(bouton);
+      const clic = await H.click(bouton);
 
       const dialog = await U.waitFor(() => D.findNewDialog(avant), {
         timeout: 6000,
@@ -356,9 +357,15 @@ FBAI.engine = (() => {
       });
 
       if (!dialog) {
+        const quoi = U.text(bouton).slice(0, 20) || bouton.getAttribute('aria-label') || '?';
+        const essais = Math.min(candidats.length, 3);
+        // Si un autre élément occupait ces pixels, le dire : c'est un calque de
+        // Facebook (ou une fenêtre restée ouverte) qui masque la cible, et non
+        // un problème de repérage.
         emit(
-          `Le compteur n’a rien ouvert (essai ${i + 1}/${Math.min(candidats.length, 3)}` +
-            ` — « ${U.text(bouton).slice(0, 20) || bouton.getAttribute('aria-label') || '?'} »).`
+          clic && clic.recouvert
+            ? `Cible masquée par un calque (essai ${i + 1}/${essais} — « ${quoi} »).`
+            : `Le compteur n’a rien ouvert (essai ${i + 1}/${essais} — « ${quoi} »).`
         );
         continue;
       }

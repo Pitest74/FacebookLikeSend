@@ -91,11 +91,28 @@
   padding: 10px 12px 12px;
 }
 
+#fbai-hud {
+  width: 330px;
+}
+
 #fbai-hud .fbai-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
   margin-bottom: 8px;
+}
+
+#fbai-hud .fbai-log {
+  max-height: 66px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+  padding-left: 8px;
+  border-left: 2px solid #2c313a;
+  color: #7c8598;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-line;
+  word-break: break-word;
 }
 
 #fbai-hud .fbai-stat {
@@ -107,7 +124,7 @@
 
 #fbai-hud .fbai-stat b {
   display: block;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.3;
 }
 

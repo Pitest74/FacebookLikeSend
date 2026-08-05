@@ -254,10 +254,15 @@ FBAI.human = (() => {
    * très net côté Facebook, et Chrome étrangle de toute façon les minuteurs des
    * onglets cachés, ce qui déréglerait tous les rythmes calculés ici.
    */
-  async function waitForeground(onWait) {
+  async function waitForeground(onWait, doitAbandonner) {
     if (!document.hidden) return false;
     if (onWait) onWait();
-    while (document.hidden) await sleep(1000);
+    // L'attente doit rester interruptible : sans ce second test, demander
+    // l'arrêt pendant que l'onglet est masqué ne prenait effet qu'au retour.
+    while (document.hidden && !(doitAbandonner && doitAbandonner())) {
+      await sleep(500);
+    }
+    if (doitAbandonner && doitAbandonner()) return true;
     await sleep(randInt(900, 2600)); // on ne clique pas dans la seconde du retour
     return true;
   }

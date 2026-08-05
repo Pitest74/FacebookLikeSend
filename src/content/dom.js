@@ -89,9 +89,18 @@ FBAI.dom = (() => {
     );
   }
 
-  /** Le texte est-il un compteur pur (« 435 », « 1,2 K ») ? Un chiffre est exigé. */
+  /**
+   * Le texte est-il un compteur (« 435 », « 1,2 K ») ?
+   *
+   * Facebook rend parfois les pictogrammes de réaction sous forme d'images,
+   * parfois directement en texte dans le même nœud (« 👍❤️ 435 »). On les
+   * retire avant de tester, sans quoi un compteur parfaitement valide serait
+   * rejeté et la publication déclarée « sans réactions ».
+   */
   function isCountText(t) {
-    return /^\d[\d\s.,  ]*\s*[kKmM]?$/.test(t) && t.length <= 10;
+    if (!t || t.length > 24) return false;
+    const nettoye = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').trim();
+    return /^\d[\d\s.,\u00a0\u202f]*\s*[kKmM]?$/.test(nettoye) && nettoye.length <= 10;
   }
 
   /** Cette icône est-elle identifiable comme une icône de réaction ? */
@@ -169,7 +178,17 @@ FBAI.dom = (() => {
         ordonnes.push(el);
       }
     }
-    return ordonnes;
+
+    // Un même widget produit plusieurs candidats : le conteneur cliquable et
+    // les spans qu'il contient. On ne garde que le mieux classé de chaque
+    // groupe, sinon les trois essais du moteur retombent tous au même endroit
+    // et un candidat réellement différent n'est jamais tenté.
+    const distincts = [];
+    for (const el of ordonnes) {
+      if (distincts.some((d) => d.contains(el) || el.contains(d))) continue;
+      distincts.push(el);
+    }
+    return distincts;
   }
 
   /** Le meilleur candidat, ou null. */

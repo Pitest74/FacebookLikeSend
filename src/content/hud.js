@@ -25,8 +25,10 @@ FBAI.hud = (() => {
           <div class="fbai-stat"><b data-k="invites">0</b><span>invit.</span></div>
           <div class="fbai-stat"><b data-k="posts">0</b><span>posts</span></div>
           <div class="fbai-stat"><b data-k="skipped">0</b><span>ignorés</span></div>
+          <div class="fbai-stat"><b data-k="failed">0</b><span>échecs</span></div>
         </div>
         <div class="fbai-phase">En attente…</div>
+        <div class="fbai-log"></div>
         <div class="fbai-actions">
           <button type="button" class="fbai-pause">Pause</button>
           <button type="button" class="fbai-stop">Arrêter</button>
@@ -40,7 +42,9 @@ FBAI.hud = (() => {
       invites: root.querySelector('[data-k="invites"]'),
       posts: root.querySelector('[data-k="posts"]'),
       skipped: root.querySelector('[data-k="skipped"]'),
+      failed: root.querySelector('[data-k="failed"]'),
       phase: root.querySelector('.fbai-phase'),
+      log: root.querySelector('.fbai-log'),
       pause: root.querySelector('.fbai-pause'),
       stop: root.querySelector('.fbai-stop'),
       close: root.querySelector('.fbai-close'),
@@ -61,12 +65,16 @@ FBAI.hud = (() => {
     let originTop = 0;
 
     const onMove = (e) => {
+      // Un glissement déjà armé par un vrai geste ne doit pas être détourné
+      // par les mousemove que le moteur émet le long de ses trajectoires.
+      if (!e.isTrusted) return;
       panel.style.left = `${originLeft + e.clientX - startX}px`;
       panel.style.top = `${originTop + e.clientY - startY}px`;
       panel.style.right = 'auto';
       panel.style.bottom = 'auto';
     };
-    const onUp = () => {
+    const onUp = (e) => {
+      if (e && !e.isTrusted) return;
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
     };
@@ -106,12 +114,27 @@ FBAI.hud = (() => {
     }
   }
 
+  /** Quatre derniers messages distincts, pour ne plus rien perdre. */
+  const journal = [];
+
   function update(state) {
     if (!root) return;
     els.invites.textContent = state.invites ?? 0;
     els.posts.textContent = state.posts ?? 0;
     els.skipped.textContent = state.skipped ?? 0;
-    if (state.phase) els.phase.textContent = state.phase;
+    els.failed.textContent = state.failed ?? 0;
+
+    if (state.phase && state.phase !== els.phase.textContent) {
+      // On archive le message sortant : la ligne courante est écrasée en
+      // permanence, et c'est justement l'historique qui permet de comprendre
+      // ce qui s'est passé sur les publications précédentes.
+      if (els.phase.textContent) {
+        journal.unshift(els.phase.textContent);
+        journal.length = Math.min(journal.length, 4);
+        els.log.textContent = journal.join('\n');
+      }
+      els.phase.textContent = state.phase;
+    }
     els.pause.textContent = state.paused ? 'Reprendre' : 'Pause';
     // Une fois l'exécution terminée, « Arrêter » n'a plus de sens : le bouton
     // devient le moyen de refermer le panneau.

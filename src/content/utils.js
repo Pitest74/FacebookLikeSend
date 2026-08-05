@@ -59,47 +59,6 @@ FBAI.utils = (() => {
     return true;
   }
 
-  /**
-   * Clic « réaliste » : Facebook écoute pointerdown/mouseup autant que click.
-   * On envoie donc la séquence complète, sinon certains boutons ne réagissent pas.
-   */
-  function realClick(el) {
-    if (!el) return false;
-    const rect = el.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    const base = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
-
-    try {
-      el.dispatchEvent(new PointerEvent('pointerover', base));
-      el.dispatchEvent(new MouseEvent('mouseover', base));
-      el.dispatchEvent(new PointerEvent('pointerdown', { ...base, button: 0 }));
-      el.dispatchEvent(new MouseEvent('mousedown', { ...base, button: 0 }));
-      el.dispatchEvent(new PointerEvent('pointerup', { ...base, button: 0 }));
-      el.dispatchEvent(new MouseEvent('mouseup', { ...base, button: 0 }));
-      el.dispatchEvent(new MouseEvent('click', { ...base, button: 0 }));
-    } catch (_) {
-      el.click();
-    }
-    return true;
-  }
-
-  /** Survol seul — utilisé pour faire apparaître les cartes de profil des commentateurs. */
-  function hover(el) {
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const base = {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      clientX: rect.left + rect.width / 2,
-      clientY: rect.top + rect.height / 2,
-    };
-    el.dispatchEvent(new PointerEvent('pointerover', base));
-    el.dispatchEvent(new MouseEvent('mouseover', base));
-    el.dispatchEvent(new MouseEvent('mousemove', base));
-  }
-
   /** Identifiant stable d'un profil à partir d'un lien Facebook. */
   function profileIdFromHref(href) {
     if (!href) return null;
@@ -126,8 +85,6 @@ FBAI.utils = (() => {
     text,
     deburr,
     isVisible,
-    realClick,
-    hover,
     profileIdFromHref,
   };
 })();
