@@ -325,6 +325,52 @@ FBAI.dom = (() => {
   }
 
   /**
+   * Une fenêtre a-t-elle un contenu exploitable, ou n'est-ce qu'un chargement ?
+   *
+   * Le bouton de fermeture ne compte pas : l'écran de chargement de Facebook
+   * l'affiche déjà, et le prendre pour du contenu ferait saisir la fenêtre
+   * avant que la liste n'arrive.
+   */
+  function isFilledDialog(d) {
+    if (!d || !d.isConnected) return false;
+    if (findInviteButtons(d).length > 0) return true;
+
+    const interactifs = Array.from(
+      d.querySelectorAll('[role="button"], button, a, [role="link"]')
+    ).filter((el) => !i18n.isExactly((el.getAttribute('aria-label') || '').toLowerCase(), i18n.CLOSE_ARIA));
+
+    return interactifs.length > 0;
+  }
+
+  /**
+   * Fenêtre nouvelle ET remplie.
+   *
+   * Facebook affiche d'abord un écran de chargement — une fenêtre sans texte,
+   * réduite à un indicateur d'attente — puis la remplit ou la remplace. La
+   * saisir dès son apparition revient à travailler sur une coquille vide :
+   * c'est ce qui faisait conclure « aucune personne à inviter » devant une
+   * liste pourtant pleine de boutons « Inviter ».
+   *
+   * En dernier recours, on accepte une fenêtre déjà présente avant le clic :
+   * Facebook réutilise parfois le même nœud au lieu d'en créer un.
+   */
+  function findUsableDialog(before) {
+    const visibles = listDialogs().filter(isFilledDialog);
+    const nouvelles = visibles.filter((d) => !before.has(d));
+
+    // La plus intérieure : Facebook empile parfois un conteneur et son contenu.
+    const plusInterieure = (liste) =>
+      liste.find((d) => !liste.some((autre) => autre !== d && d.contains(autre))) ||
+      liste[liste.length - 1] ||
+      null;
+
+    if (nouvelles.length) return plusInterieure(nouvelles);
+
+    const recyclees = visibles.filter((d) => findInviteButtons(d).length > 0);
+    return plusInterieure(recyclees);
+  }
+
+  /**
    * Une modale ressemble-t-elle à une liste de personnes ?
    * Sert de garde-fou si le clic a ouvert autre chose (visionneuse photo,
    * menu contextuel…) plutôt que la liste des réactions.
@@ -514,6 +560,8 @@ FBAI.dom = (() => {
     listDialogs,
     currentDialog,
     findNewDialog,
+    findUsableDialog,
+    isFilledDialog,
     looksLikePeopleList,
     findScroller,
     findCloseButton,

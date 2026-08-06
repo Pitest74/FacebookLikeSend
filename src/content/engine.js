@@ -411,6 +411,30 @@ FBAI.engine = (() => {
   }
 
   /**
+   * Attend que le contenu d'une fenêtre cesse de changer.
+   * Deux mesures identiques consécutives suffisent ; une borne évite de rester
+   * bloqué sur une liste qui se recharge en continu.
+   */
+  async function attendreContenuStable(dialog, maxMs = 6000) {
+    const mesurer = () =>
+      dialog.isConnected
+        ? `${dialog.querySelectorAll('[role="button"], button, a, [role="link"]').length}|${U.text(dialog).length}`
+        : 'detache';
+
+    let precedent = null;
+    let stables = 0;
+    const limite = Date.now() + maxMs;
+
+    while (Date.now() < limite && stables < 2) {
+      const actuel = mesurer();
+      stables = actuel === precedent ? stables + 1 : 0;
+      precedent = actuel;
+      await U.sleep(350);
+    }
+    await U.sleep(U.randInt(400, 1100)); // on parcourt la liste des yeux
+  }
+
+  /**
    * Ferme une modale précise (bouton de fermeture, sinon Échap).
    * On vise la modale qu'on a ouverte, jamais « la dernière visible » : sinon
    * on refermerait les volets latéraux de Facebook restés ouverts.
@@ -483,9 +507,12 @@ FBAI.engine = (() => {
       const avant = new Set(D.listDialogs());
       const clic = await H.click(bouton);
 
-      const dialog = await U.waitFor(() => D.findNewDialog(avant), {
-        timeout: 6000,
-        interval: 250,
+      // On attend une fenêtre REMPLIE, pas seulement présente : l'écran de
+      // chargement de Facebook apparaît d'abord, et le saisir revient à
+      // travailler sur une coquille vide.
+      const dialog = await U.waitFor(() => D.findUsableDialog(avant), {
+        timeout: 9000,
+        interval: 300,
       });
 
       if (!dialog) {
@@ -503,7 +530,9 @@ FBAI.engine = (() => {
         continue;
       }
 
-      await U.sleep(U.randInt(800, 1800)); // on parcourt la liste des yeux
+      // Le contenu arrive parfois par vagues : on attend qu'il se stabilise
+      // avant de décider qu'il n'y a personne à inviter.
+      await attendreContenuStable(dialog);
 
       // On NE rejette PLUS la fenêtre ici. Le contrôle « est-ce une liste de
       // personnes » a rejeté de vraies listes de réactions dont les noms ne

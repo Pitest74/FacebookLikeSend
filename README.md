@@ -236,6 +236,19 @@ tests/e2e.test.js          Test de bout en bout dans un vrai Chromium
 tests/fixtures/            Réplique du DOM d'une Page Facebook
 ```
 
+### L'écran de chargement de Facebook
+
+Cliquer le compteur de réactions n'ouvre pas la liste immédiatement : Facebook
+affiche d'abord une fenêtre vide, réduite à un indicateur d'attente et à son
+bouton de fermeture, puis la remplit. Saisir cette fenêtre dès son apparition
+revient à travailler sur une coquille vide — et à conclure « aucune personne à
+inviter » devant une liste pourtant pleine.
+
+L'extension attend donc une fenêtre **remplie** : au moins un élément
+interactif autre que le bouton de fermeture. Puis elle attend que le contenu se
+**stabilise** — deux mesures identiques consécutives — avant de décider qu'il
+n'y a personne à inviter.
+
 ### Comment une publication est reconnue
 
 Pas par `role="article"` : selon la version de la Page, Facebook ne l'utilise

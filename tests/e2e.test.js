@@ -189,19 +189,28 @@ async function main() {
       const avant = new Set(D.listDialogs());
 
       await H.click(bouton);
-      await new Promise((r) => setTimeout(r, 1200));
 
-      const nouvelle = D.findNewDialog(avant);
+      // On mesure d'abord ce que voit un code naïf : la fenêtre existe déjà,
+      // mais elle est encore vide.
+      await new Promise((r) => setTimeout(r, 200));
+      const prematuree = D.findNewDialog(avant);
+      const videAuDepart = prematuree ? !D.isFilledDialog(prematuree) : false;
+
+      await new Promise((r) => setTimeout(r, 1500));
+      const nouvelle = D.findUsableDialog(avant);
       return {
         modaleOuverte: window.__OUVERTURES_MODALE.length,
         nouvelleDetectee: !!nouvelle,
         estListeDePersonnes: nouvelle ? D.looksLikePeopleList(nouvelle) : false,
         boutonsInviter: nouvelle ? D.findInviteButtons(nouvelle).length : 0,
         clicsJaimeParasites: window.__CLICS_JAIME.length,
+        videAuDepart,
       };
     });
 
     check('le clic simulé ouvre la fenêtre', resultat.modaleOuverte, 1);
+    check('la fenêtre est bien vide à son apparition (écran de chargement)',
+      resultat.videAuDepart, true);
     checkTrue('la nouvelle fenêtre est détectée', resultat.nouvelleDetectee);
     checkTrue('reconnue comme liste de personnes', resultat.estListeDePersonnes);
     check('boutons « Inviter » actionnables trouvés', resultat.boutonsInviter, 5);

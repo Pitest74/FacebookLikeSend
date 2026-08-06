@@ -307,7 +307,21 @@
           <div class="modal-list"></div>`;
 
         const liste = modal.querySelector('.modal-list');
-        post.personnes.forEach((p) => liste.appendChild(ligne(p, post.sansHref)));
+
+        // Facebook affiche d'abord un indicateur de chargement — une fenêtre
+        // sans texte ni bouton — puis insère le contenu. C'est ce délai qui
+        // faisait travailler l'extension sur une coquille vide.
+        const spinner = document.createElement('img');
+        spinner.src = PIXEL;
+        spinner.alt = '';
+        liste.appendChild(spinner);
+        modal.querySelector('.title').textContent = '';
+
+        setTimeout(() => {
+          liste.innerHTML = '';
+          modal.querySelector('.title').textContent = post.compte;
+          post.personnes.forEach((p) => liste.appendChild(ligne(p, post.sansHref)));
+        }, 700);
 
         // Chargement paresseux du reste de la liste, comme Facebook.
         let suiteChargee = false;
