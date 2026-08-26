@@ -125,7 +125,13 @@ FBAI.hud = (() => {
     els.posts.textContent = state.posts ?? 0;
     els.skipped.textContent = state.skipped ?? 0;
     els.failed.textContent = state.failed ?? 0;
-    els.badge.hidden = !(state.config && state.config.dryRun);
+    const enTest = !!state.config?.dryRun;
+    const enFond = !!state.config?.continuerEnArrierePlan;
+    els.badge.hidden = !(enTest || enFond);
+    els.badge.textContent = enTest ? 'TEST' : 'FOND';
+    els.badge.title = enFond && !enTest
+      ? 'Continue même onglet masqué'
+      : 'Aucune invitation envoyée';
 
     if (state.phase && state.phase !== els.phase.textContent) {
       // On archive le message sortant : la ligne courante est écrasée en

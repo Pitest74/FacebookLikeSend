@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FB Auto Invite — Inviter les engagés à aimer la Page",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Parcourt les publications récentes de votre Page Facebook et invite automatiquement les personnes qui ont réagi ou commenté à aimer la Page.",
   "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": [
@@ -15,6 +15,12 @@
     "default_popup": "src/popup/popup.html",
     "default_title": "FB Auto Invite"
   },
+  "web_accessible_resources": [
+    {
+      "resources": ["src/content/tick-worker.js"],
+      "matches": ["https://www.facebook.com/*", "https://web.facebook.com/*"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": [
@@ -23,6 +29,7 @@
       ],
       "js": [
         "src/content/utils.js",
+        "src/content/keepalive.js",
         "src/content/human.js",
         "src/content/i18n.js",
         "src/content/dom.js",

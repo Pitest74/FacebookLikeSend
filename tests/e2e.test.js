@@ -24,6 +24,7 @@ const CHROME = process.env.CHROME_PATH || '/opt/pw-browsers/chromium-1194/chrome
 
 const SCRIPTS = [
   'utils.js',
+  'keepalive.js',
   'human.js',
   'i18n.js',
   'dom.js',
@@ -33,8 +34,11 @@ const SCRIPTS = [
   'engine.js',
 ];
 
+const SOURCE_WORKER = fs.readFileSync(path.join(SRC, 'tick-worker.js'), 'utf8');
+
 /** Faux API chrome.* : stockage en mémoire, messagerie inerte. */
 const CHROME_STUB = `
+  window.__SOURCE_WORKER = ${JSON.stringify(SOURCE_WORKER)};
   (() => {
     const memoire = {};
     const zone = () => ({
@@ -53,6 +57,11 @@ const CHROME_STUB = `
         sendMessage: async () => {},
         onMessage: { addListener: () => {} },
         getManifest: () => ({ version: 'test' }),
+        // Le maintien en arrière-plan charge un Worker par cette URL. On sert
+        // le vrai code via un blob : ainsi le test exerce le chemin réel, et
+        // pas le repli sur setTimeout.
+        getURL: () =>
+          URL.createObjectURL(new Blob([window.__SOURCE_WORKER], { type: 'text/javascript' })),
       },
     };
     window.__MEMOIRE = memoire;
@@ -430,6 +439,90 @@ async function main() {
     check('l’historique des envois reste vide', blanc.historique, 0);
     check('les marques de simulation sont nettoyées', blanc.marquesRestantes, 0);
     console.log(`      → ${blanc.prevues} invitation(s) prévues, 0 envoyée`);
+
+    await page.close();
+  }
+
+  /* === 8. Onglet masqué : bloquer ou continuer, au choix ========== */
+
+  console.log('\n--- Onglet en arrière-plan ---');
+  {
+    const page = await preparerPage(browser);
+
+    // On force document.hidden : c'est l'état d'un onglet qui n'est plus au
+    // premier plan. Playwright ne le simule pas, on le redéfinit.
+    const masquer = () =>
+      page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
+        Object.defineProperty(document, 'visibilityState', {
+          get: () => 'hidden', configurable: true,
+        });
+      });
+
+    await masquer();
+
+    // a) Réglage par défaut : le moteur attend le retour de l'utilisateur.
+    const bloque = await page.evaluate(async (config) => {
+      const course = window.FBAI.engine.run({ ...config, maxPosts: 2 });
+      await new Promise((r) => setTimeout(r, 2500));
+      const etat = window.FBAI.engine.snapshot();
+      window.FBAI.engine.stop('fin du test');
+      await course;
+      return { invitations: etat.invites, phase: etat.phase };
+    }, CONFIG_RAPIDE);
+
+    check('par défaut, rien n’est envoyé onglet masqué', bloque.invitations, 0);
+    checkTrue('et la raison est annoncée',
+      /arrière-plan/i.test(bloque.phase || ''));
+
+    await page.close();
+  }
+
+  {
+    const page = await preparerPage(browser);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
+      Object.defineProperty(document, 'visibilityState', {
+        get: () => 'hidden', configurable: true,
+      });
+    });
+
+    // b) Réglage activé : le parcours complet doit se dérouler malgré tout.
+    const continue_ = await page.evaluate(async (config) => {
+      const course = window.FBAI.engine.run({ ...config, continuerEnArrierePlan: true });
+
+      // L'horloge se mesure PENDANT l'exécution : finish() la désactive, et la
+      // lire après coup la trouverait forcément éteinte.
+      await new Promise((r) => setTimeout(r, 1500));
+      const horlogeActive = window.FBAI.keepalive.estActif();
+
+      const etat = await course;
+      return {
+        horlogeActive,
+        invitations: etat.invites,
+        publications: etat.posts,
+        envoyees: window.__INVITATIONS_ENVOYEES.length,
+        clicsJaime: window.__CLICS_JAIME.length,
+        // Vérifie que l'horloge du worker répond vraiment.
+        horlogeRepond: await (async () => {
+          const t0 = Date.now();
+          await window.FBAI.keepalive.dormir(300);
+          const ecoule = Date.now() - t0;
+          return ecoule >= 250 && ecoule < 2000;   // ni instantané, ni le filet
+        })(),
+      };
+    }, CONFIG_RAPIDE);
+
+    check('onglet masqué, les invitations partent quand même',
+      continue_.invitations, 12);
+    check('elles sont réellement cliquées', continue_.envoyees, 12);
+    check('aucun clic parasite', continue_.clicsJaime, 0);
+    check('l’horloge de secours tourne pendant l’exécution', continue_.horlogeActive, true);
+    check('et elle est bien arrêtée à la fin',
+      await page.evaluate(() => window.FBAI.keepalive.estActif()), false);
+    check('et le worker répond bien (pas le filet de sécurité)',
+      continue_.horlogeRepond, true);
+    console.log(`      → ${continue_.invitations} invitation(s) onglet masqué`);
 
     await page.close();
   }

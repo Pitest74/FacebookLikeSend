@@ -98,6 +98,20 @@
       </label>
 
       <label class="check">
+        <input id="continuerEnArrierePlan" type="checkbox" />
+        <span>Continuer même si je change d’onglet ou de fenêtre</span>
+      </label>
+
+      <p class="hint">
+        Activé, le plugin ne s’interrompt plus quand tu passes à autre chose.
+        Deux contreparties : agir dans un onglet masqué est un signal
+        d’automatisation supplémentaire, et Chrome ralentit les minuteurs des
+        onglets cachés — le plugin utilise une horloge de secours pour y
+        remédier, mais le rythme peut rester un peu plus lent. L’onglet doit
+        rester <b>ouvert</b> : le fermer arrête tout.
+      </p>
+
+      <label class="check">
         <input id="includeCommenters" type="checkbox" />
         <span>Traiter aussi les commentateurs <em>(expérimental)</em></span>
       </label>

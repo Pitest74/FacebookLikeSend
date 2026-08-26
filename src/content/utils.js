@@ -6,7 +6,17 @@
 window.FBAI = window.FBAI || {};
 
 FBAI.utils = (() => {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /**
+   * Attente de base. Quand le maintien en arrière-plan est actif, elle passe
+   * par le Web Worker : les minuteurs d'un onglet masqué sont sinon ralentis
+   * jusqu'à un déclenchement par minute.
+   * Résolution paresseuse — keepalive.js est chargé après ce fichier.
+   */
+  const sleep = (ms) => {
+    const ka = window.FBAI && FBAI.keepalive;
+    if (ka && ka.estActif()) return ka.dormir(ms);
+    return new Promise((r) => setTimeout(r, ms));
+  };
 
   /** Entier aléatoire dans [min, max] — sert à casser la régularité des clics. */
   const randInt = (min, max) => Math.floor(min + Math.random() * (max - min + 1));

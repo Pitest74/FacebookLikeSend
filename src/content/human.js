@@ -152,7 +152,10 @@ FBAI.human = (() => {
   async function click(el) {
     if (!el || !el.isConnected) return false;
 
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // Le défilement animé ne s'exécute pas dans un onglet masqué : on bascule
+    // sur un saut immédiat, sinon l'élément n'arrive jamais à l'écran et le
+    // clic part sur des coordonnées hors cadre.
+    el.scrollIntoView({ block: 'center', behavior: document.hidden ? 'instant' : 'smooth' });
     await settleScroll();
 
     // Le curseur s'approche d'abord d'un point calculé sur la position
@@ -254,7 +257,11 @@ FBAI.human = (() => {
    * très net côté Facebook, et Chrome étrangle de toute façon les minuteurs des
    * onglets cachés, ce qui déréglerait tous les rythmes calculés ici.
    */
-  async function waitForeground(onWait, doitAbandonner) {
+  async function waitForeground(onWait, doitAbandonner, continuerEnArrierePlan) {
+    // Quand l'utilisateur a choisi de continuer en arrière-plan, on ne bloque
+    // pas. C'est son arbitrage : travailler pendant qu'il fait autre chose,
+    // au prix d'un signal d'automatisation supplémentaire.
+    if (continuerEnArrierePlan) return false;
     if (!document.hidden) return false;
     if (onWait) onWait();
     // L'attente doit rester interruptible : sans ce second test, demander

@@ -144,6 +144,7 @@ le moteur.
 | Ne jamais réinviter | activé | Mémorise les profils déjà invités, y compris entre deux sessions. |
 | Arrêter si blocage | activé | Coupe tout dès que Facebook affiche un message de blocage. |
 | Traiter aussi les commentateurs | désactivé | Voir la limite ci-dessous. |
+| Continuer en arrière-plan | désactivé | Poursuivre quand tu changes d'onglet ou de fenêtre. |
 | Test à blanc | bouton dédié | Parcours complet sans aucun envoi. |
 
 Le bouton **Oublier les personnes déjà invitées** efface la mémoire locale.
@@ -166,9 +167,26 @@ aussi à la publication : elles sont donc déjà couvertes par le passage princi
 reconnues à leur libellé (« Invité », « Invitation envoyée », « Aime déjà »…) et
 laissées telles quelles. L'extension n'annule jamais une invitation existante.
 
-**L'onglet doit rester ouvert et au premier plan.** Chrome ralentit fortement les
-minuteurs des onglets en arrière-plan : l'automatisation continuerait, mais très
-lentement.
+**L'onglet doit rester ouvert.** Le fermer arrête tout, et rien ne peut
+l'empêcher.
+
+Par défaut il doit aussi rester **au premier plan** : l'extension se met en
+pause dès que tu changes d'onglet. C'est une précaution — agir dans un onglet
+masqué est un signal d'automatisation supplémentaire.
+
+Le réglage **« Continuer même si je change d'onglet ou de fenêtre »** lève cette
+pause. Il faut alors contourner un second obstacle : Chrome ralentit les
+minuteurs des onglets cachés — d'abord un déclenchement par seconde, puis un par
+minute au bout de cinq minutes. Une attente de 4 s deviendrait 60 s.
+
+L'extension délègue donc toutes ses attentes à un **Web Worker**, dont les
+minuteurs échappent à ce ralentissement, et tente en complément de faire jouer à
+l'onglet un son strictement inaudible — un onglet qui joue de l'audio est
+entièrement exempté. Le navigateur exige un geste dans la page pour autoriser le
+son : il démarre au premier clic que tu fais sur Facebook, sinon le Worker suffit.
+
+Le panneau affiche alors le badge `FOND`. Le journal note si le son a été
+autorisé.
 
 ## Sécurité du compte
 

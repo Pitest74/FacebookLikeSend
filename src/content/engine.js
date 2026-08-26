@@ -42,6 +42,10 @@ FBAI.engine = (() => {
     includeCommenters: false,
     skipAlreadyInvited: true,
     stopOnBlock: true,
+    // Continuer quand l'onglet n'est plus au premier plan. Désactivé par
+    // défaut : agir dans un onglet masqué est un signal d'automatisation de
+    // plus. C'est un arbitrage qui revient à l'utilisateur, pas au code.
+    continuerEnArrierePlan: false,
     // Test à blanc : tout se déroule normalement — ouverture des fenêtres,
     // repérage des boutons — mais aucun clic « Inviter » n'est émis. Sert à
     // vérifier que le parcours fonctionne sur sa propre Page sans rien envoyer.
@@ -198,7 +202,8 @@ FBAI.engine = (() => {
   async function checkpoint() {
     await H.waitForeground(
       () => emit('Onglet en arrière-plan — en attente de ton retour sur la page.'),
-      () => state.stopRequested
+      () => state.stopRequested,
+      config.continuerEnArrierePlan
     );
 
     while (state.paused && !state.stopRequested) {
@@ -671,6 +676,11 @@ FBAI.engine = (() => {
       startedAt: Date.now(),
     });
 
+    // L'horloge de secours doit tourner AVANT la première attente : sans elle,
+    // Chrome étirerait chaque pause dès que l'onglet passe en arrière-plan.
+    if (config.continuerEnArrierePlan) FBAI.keepalive.activer();
+    else FBAI.keepalive.desactiver();
+
     FBAI.hud.show({
       // « Arrêter » pendant l'exécution ; le même bouton referme une fois fini.
       onStop: () => (state.running ? stop('Arrêt demandé.') : shutdown()),
@@ -680,7 +690,14 @@ FBAI.engine = (() => {
     armerSortieDePage();
     journal(
       config.dryRun ? '=== DÉBUT — TEST À BLANC ===' : '=== DÉBUT DE SESSION ===',
-      { config, fenetre: `${window.innerWidth}x${window.innerHeight}`, langue: document.documentElement.lang }
+      {
+        config,
+        fenetre: `${window.innerWidth}x${window.innerHeight}`,
+        langue: document.documentElement.lang,
+        arrierePlan: config.continuerEnArrierePlan
+          ? { actif: true, sonAutorise: FBAI.keepalive.sonActif() }
+          : false,
+      }
     );
 
     try {
@@ -766,6 +783,7 @@ FBAI.engine = (() => {
   function finish() {
     state.running = false;
     state.paused = false;
+    FBAI.keepalive.desactiver();
 
     if (config.dryRun) {
       // Les marques posées pendant la simulation empêcheraient un vrai

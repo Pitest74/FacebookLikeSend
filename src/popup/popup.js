@@ -17,6 +17,7 @@ const DEFAULTS = {
   skipAlreadyInvited: true,
   stopOnBlock: true,
   includeCommenters: false,
+  continuerEnArrierePlan: false,
 };
 
 const el = (id) => document.getElementById(id);
@@ -32,6 +33,7 @@ const fields = {
   skipAlreadyInvited: el('skipAlreadyInvited'),
   stopOnBlock: el('stopOnBlock'),
   includeCommenters: el('includeCommenters'),
+  continuerEnArrierePlan: el('continuerEnArrierePlan'),
 };
 
 /* ------------------------------------------------------------------ */
@@ -53,6 +55,7 @@ async function loadSettings() {
   fields.skipAlreadyInvited.checked = cfg.skipAlreadyInvited;
   fields.stopOnBlock.checked = cfg.stopOnBlock;
   fields.includeCommenters.checked = cfg.includeCommenters;
+  fields.continuerEnArrierePlan.checked = cfg.continuerEnArrierePlan;
 }
 
 /** Lit le formulaire et remet les valeurs dans des bornes sûres. */
@@ -79,6 +82,7 @@ function readSettings() {
     skipAlreadyInvited: fields.skipAlreadyInvited.checked,
     stopOnBlock: fields.stopOnBlock.checked,
     includeCommenters: fields.includeCommenters.checked,
+    continuerEnArrierePlan: fields.continuerEnArrierePlan.checked,
   };
 }
 

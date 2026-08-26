@@ -32,6 +32,7 @@ async function sendToTab(tabId, message) {
       target: { tabId },
       files: [
         'src/content/utils.js',
+        'src/content/keepalive.js',
         'src/content/human.js',
         'src/content/i18n.js',
         'src/content/dom.js',
