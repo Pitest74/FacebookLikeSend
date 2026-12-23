@@ -144,7 +144,7 @@ le moteur.
 | Ne jamais réinviter | activé | Mémorise les profils déjà invités, y compris entre deux sessions. |
 | Arrêter si blocage | activé | Coupe tout dès que Facebook affiche un message de blocage. |
 | Traiter aussi les commentateurs | désactivé | Voir la limite ci-dessous. |
-| Continuer en arrière-plan | désactivé | Poursuivre quand tu changes d'onglet ou de fenêtre. |
+| Continuer en arrière-plan | activé | Poursuivre quand tu changes d'onglet ou de fenêtre. |
 | Test à blanc | bouton dédié | Parcours complet sans aucun envoi. |
 
 Le bouton **Oublier les personnes déjà invitées** efface la mémoire locale.
@@ -170,25 +170,23 @@ laissées telles quelles. L'extension n'annule jamais une invitation existante.
 **L'onglet doit rester ouvert.** Le fermer arrête tout, et rien ne peut
 l'empêcher.
 
-Par défaut il doit aussi rester **au premier plan** : l'extension se met en
-pause dès que tu changes d'onglet. C'est une précaution — agir dans un onglet
-masqué est un signal d'automatisation supplémentaire.
+Par défaut, elle continue quand tu changes d'onglet, travailles dans une autre
+fenêtre ou réduis celle de Chrome (réglage **« Continuer même si je change
+d'onglet ou de fenêtre »**). Désactivé, elle se met en pause dès que l'onglet est
+masqué : agir dans un onglet masqué est un signal d'automatisation supplémentaire.
 
-Le réglage **« Continuer même si je change d'onglet ou de fenêtre »** lève cette
-pause. Il faut alors contourner un second obstacle : Chrome ralentit les
-minuteurs des onglets cachés — d'abord un déclenchement par seconde, puis un par
-minute au bout de cinq minutes. Une attente de 4 s deviendrait 60 s.
+Chrome cesse de dessiner un onglet masqué, et Facebook n'y charge alors plus la
+suite. Pendant l'exécution, l'extension **capture donc l'image de l'onglet** : un
+onglet capturé reste dessiné comme s'il était affiché. L'image arrive dans un
+document invisible de l'extension, qui ne l'enregistre ni ne l'envoie. Chrome
+montre un petit signe « onglet partagé », qui disparaît à la fin.
 
-L'extension fait donc tenir ses attentes par son **service worker**, qui n'est pas
-soumis à ce ralentissement. (Jusqu'à la 1.8.0 elle utilisait un Web Worker créé
-depuis la page : Chrome le refusait, et le mode arrière-plan ne fonctionnait pas.)
-Un son strictement inaudible complète le dispositif ; il démarre au premier clic
-que tu fais sur Facebook.
-
-Une limite vient de Facebook : il peut ne pas charger la suite du fil, ni la fin
-d'une très longue liste, tant que l'onglet n'est pas affiché. L'extension traite
-alors tout ce qui est chargé, puis affiche « Reviens un instant sur l'onglet
-Facebook » et reprend seule dès ton retour.
+Chrome n'accorde cette capture qu'à l'onglet où tu ouvres la popup : lance donc
+l'extension **depuis l'onglet Facebook**. Si la capture est refusée, le service
+worker tient quand même l'horloge (les minuteurs d'un onglet caché sont ralentis
+jusqu'à un par minute) : l'extension traite ce qui est chargé, affiche « Reviens
+un instant sur l'onglet Facebook » et reprend dès ton retour. Le journal donne la
+raison du refus (`ongletGarde`).
 
 Le panneau affiche alors le badge `FOND`. Le journal note si le son a été
 autorisé.

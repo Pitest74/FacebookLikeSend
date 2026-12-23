@@ -11,11 +11,21 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
+const { createHash } = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 
 const RACINE = process.env.EXTENSION || path.join(__dirname, '..');
 const CHROME = process.env.CHROME_PATH || '/opt/pw-browsers/chromium';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Chrome n'autorise la capture qu'après un clic sur l'icône, impossible ici : on
+ * lui désigne l'extension, dont l'identifiant découle du chemin du dossier.
+ */
+const dossier = path.resolve(RACINE);
+const ID = createHash('sha256')
+  .update(Buffer.from(dossier, process.platform === 'win32' ? 'utf16le' : 'utf8'))
+  .digest('hex').slice(0, 32).replace(/./g, (c) => String.fromCharCode(97 + parseInt(c, 16)));
 
 let echecs = 0;
 
@@ -40,7 +50,7 @@ function evaluer(cible, expression) {
   });
 }
 
-async function scenario(nom, params, reglages, verifier) {
+async function scenario(nom, params, reglages, verifier, { capture = true, reduire = false } = {}) {
   if (process.argv[2] && !nom.includes(process.argv[2])) return;
   const debut = Date.now();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fbai-ap-'));
@@ -66,6 +76,7 @@ async function scenario(nom, params, reglages, verifier) {
       '--headless=new', '--no-sandbox', '--no-first-run', '--window-size=1400,900', '--no-proxy-server',
       '--ignore-certificate-errors', `--host-resolver-rules=MAP www.facebook.com 127.0.0.1:${serveur.address().port}`,
       '--remote-debugging-port=0', `--user-data-dir=${tmp}/profil`,
+      ...(capture ? [`--allowlisted-extension-id=${ID}`] : []),
       `--disable-extensions-except=${RACINE}`, `--load-extension=${RACINE}`,
       `https://www.facebook.com/profile.php?id=1${params}`,
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -90,10 +101,16 @@ async function scenario(nom, params, reglages, verifier) {
     const config = { maxPosts: 30, maxInvites: 500, hourlyCap: 0, dailyCap: 0, batchSize: 0,
       delayMin: 200, delayMax: 500, diviseurTest: 3, ...reglages };
     await evaluer(sw, `(async()=>{const t=${onglet};
-      await chrome.tabs.sendMessage(t.id,{type:'FBAI_START',config:${JSON.stringify(config)}});
-      await chrome.tabs.create({windowId:t.windowId,active:true,url:'about:blank'});})()`);
+      await demarrer(t.id,${JSON.stringify(config)});
+      ${reduire
+        ? "await chrome.windows.update(t.windowId,{state:'minimized'});"
+        : "await chrome.tabs.create({windowId:t.windowId,active:true,url:'about:blank'});"}})()`);
     await pause(700);
-    ok('l’onglet est bien masqué', await evaluer(fb, 'document.hidden'), true);
+    const quitte = await evaluer(sw, `(async()=>{const t=${onglet};
+      return !t.active||(await chrome.windows.get(t.windowId)).state==='minimized';})()`);
+    ok(reduire ? 'la fenêtre est bien réduite' : 'l’onglet est bien quitté', quitte, true);
+    const garde = capture && !!reglages.continuerEnArrierePlan;
+    ok(garde ? 'Chrome continue de le dessiner' : 'il est masqué', await evaluer(fb, 'document.hidden'), !garde);
 
     const etat = () => evaluer(sw, `(async()=>(await chrome.tabs.sendMessage(${onglet}.id,{type:'FBAI_STATE'})).state)()`);
     const jusqua = async (f, maxS) => {
@@ -120,49 +137,66 @@ async function scenario(nom, params, reglages, verifier) {
 }
 
 const FOND = { continuerEnArrierePlan: true };
+const capture = (x) => x.sw("chrome.offscreen.hasDocument()");
 
-Promise.all([
-  scenario('Réglage activé : tout se fait onglet masqué', '&posts=4&lignes=3', FOND, async (x) => {
-    const fin = await x.jusqua((e) => /Reviens un instant/.test(e.phase), 55);
-    x.ok('tout le travail est annoncé fini', /Reviens un instant/.test(fin.phase) || fin.phase, true);
-    x.ok('il l’est resté jusqu’au bout', await x.fb('document.hidden'), true);
-    x.ok('les 4 publications sont traitées', await x.fb('__OUVERTES'), [0, 1, 2, 3]);
-    x.ok('les 8 personnes sont invitées', await x.fb('__INVITES.length'), 8);
-    x.ok('aucun clic interdit', await x.fb('__INTERDITS'), []);
+/** Tout doit aller au bout sans jamais revenir sur l'onglet. */
+const sansRevenir = async (x) => {
+  const s = await x.jusqua((e) => !e.running, 90);
+  x.ok('terminé sans revenir', [s.running, s.error], [false, null]);
+  x.ok('les 5 publications sont traitées', await x.fb('__OUVERTES'), [0, 1, 2, 3, 4]);
+  x.ok('les 10 personnes sont invitées', await x.fb('__INVITES.length'), 10);
+  x.ok('aucun clic interdit', await x.fb('__INTERDITS'), []);
+  await pause(500);
+  x.ok('capture arrêtée à la fin', await capture(x), false);
+};
 
+const SCENARIOS = [
+  () => scenario('Onglet quitté : la suite se charge quand même', '&posts=5&lignes=3&io=1', FOND, sansRevenir),
+  () => scenario('Fenêtre réduite : la suite se charge quand même', '&posts=5&lignes=3&io=1', FOND, sansRevenir, { reduire: true }),
+
+  () => scenario('Fermé puis relancé aussitôt : reste actif', '&posts=5&lignes=3', FOND, async (x) => {
+    await pause(1500);
+    await x.sw(`(async()=>{const t=${x.onglet};
+      await chrome.tabs.sendMessage(t.id,{type:'FBAI_CLOSE'});
+      await demarrer(t.id,{maxPosts:30,maxInvites:500,hourlyCap:0,dailyCap:0,batchSize:0,delayMin:200,delayMax:500,diviseurTest:3,continuerEnArrierePlan:true});})()`);
+    await x.jusqua((e) => e.running, 10);
+    await pause(4000);
+    x.ok('la capture du nouveau lancement tient', [await capture(x), await x.fb('document.hidden')], [true, false]);
+  }),
+
+  () => scenario('Longue liste, chargée en plusieurs fois, onglet quitté', '&posts=1&lignes=16', FOND, async (x) => {
+    await x.jusqua((e) => !e.running, 50);
+    x.ok('les 15 personnes sont invitées', await x.fb('__INVITES.length'), 15);
+  }),
+
+  () => scenario('Capture refusée : il demande de revenir, puis termine', '&posts=5&lignes=3&io=1', FOND, async (x) => {
     // Dix attentes de 100 ms : la minuterie de la page en met environ dix fois plus.
     const ms = await x.sw(`(async()=>{const t=${x.onglet};
       const [r]=await chrome.scripting.executeScript({target:{tabId:t.id},func:async()=>{
         const d=Date.now();for(let i=0;i<10;i++)await FBAI.keepalive.dormir(100);return Date.now()-d;}});
       return r.result;})()`);
     x.ok('l’horloge n’est pas ralentie', ms < 2500, true);
-
-    await x.revenir();
-    const s = await x.jusqua((e) => !e.running, 20);
-    x.ok('se termine normalement au retour', [s.running, s.error], [false, null]);
-  }),
-
-  scenario('Longue liste, chargée en plusieurs fois, onglet masqué', '&posts=1&lignes=16', FOND, async (x) => {
-    await x.jusqua((e) => !e.running, 50);
-    x.ok('les 15 personnes sont invitées', await x.fb('__INVITES.length'), 15);
-  }),
-
-  scenario('Facebook ne charge la suite que si l’onglet est affiché', '&posts=5&lignes=3&io=1', FOND, async (x) => {
-    let s = await x.jusqua((e) => /Reviens un instant/.test(e.phase) || !e.running, 50);
+    let s = await x.jusqua((e) => /Reviens un instant/.test(e.phase) || !e.running, 60);
     x.ok('il demande de revenir au lieu d’abandonner', [s.running, /Reviens/.test(s.phase)], [true, true]);
     await x.revenir();
     s = await x.jusqua((e) => !e.running, 40);
     x.ok('puis termine seul', await x.fb('__OUVERTES'), [0, 1, 2, 3, 4]);
-  }),
+  }, { capture: false }),
 
-  scenario('Réglage désactivé : pause tant que l’onglet est masqué', '&posts=2&lignes=3', {}, async (x) => {
+  () => scenario('Réglage désactivé : pause tant que l’onglet est masqué', '&posts=2&lignes=3', { continuerEnArrierePlan: false }, async (x) => {
     await pause(5000);
     x.ok('rien n’est envoyé', await x.fb('__INVITES.length'), 0);
     await x.revenir();
     await x.jusqua((e) => !e.running, 40);
     x.ok('reprise au retour', await x.fb('__INVITES.length'), 4);
   }),
-]).then(() => {
+];
+
+// Trois de front : au-delà, une machine chargée fausse les délais.
+const ouvrier = async () => {
+  while (SCENARIOS.length) await SCENARIOS.shift()();
+};
+Promise.all([ouvrier(), ouvrier(), ouvrier()]).then(() => {
   console.log(echecs ? `\n${echecs} échec(s).` : '\nTous les tests passent.');
   process.exit(echecs ? 1 : 0);
 });

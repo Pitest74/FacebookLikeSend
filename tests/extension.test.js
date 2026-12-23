@@ -214,6 +214,16 @@ const SCENARIOS = {
     await x.popup.fill('#maxPosts', avant);
     await x.popup.waitForTimeout(200);
 
+    // Avant la 1.11, l'arrière-plan était désactivé d'office ; ensuite, un « non » est un choix.
+    const fond = async (config) => {
+      await x.popup.evaluate((c) => chrome.storage.sync.set({ config: c }), config);
+      await x.popup.reload();
+      await x.popup.waitForFunction(() => document.getElementById('maxPosts').value === '30');
+      return x.popup.isChecked('#continuerEnArrierePlan');
+    };
+    ok('ancien réglage : arrière-plan activé', await fond({ maxPosts: 30, continuerEnArrierePlan: false }), true);
+    ok('désactivé exprès : respecté', await fond({ maxPosts: 30, continuerEnArrierePlan: false, fondParDefaut: true }), false);
+
     await x.lancer();
     await x.fb.waitForTimeout(1200);
     await x.popup.reload();
@@ -231,7 +241,8 @@ const SCENARIOS = {
     await x.envoyer('POPUP_CLOSE');
     ok('panneau retiré', await x.fb.evaluate(() => !document.getElementById('fbai-hud')), true);
     await x.lancer();
-    await x.fb.waitForTimeout(800);
+    // Le second moteur attend que le premier ait fini de s'arrêter.
+    for (let i = 0; i < 40 && !(await x.etat())?.running; i += 1) await x.fb.waitForTimeout(200);
     const s = await x.finir();
     ok('personne invité deux fois', s.noms.length, new Set(s.noms).size);
     // Le rechargement remet __INVITES à zéro : on compte aussi ceux d'avant.

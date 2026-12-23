@@ -36,6 +36,73 @@ async function findFacebookTab() {
 /** Un onglet rechargé ou fermé n'a plus de session : son état n'est plus vrai. */
 function oublierEtat(tabId) {
   if (lastStatus?.tabId === tabId) lastStatus = null;
+  relacherOnglet(tabId);
+}
+
+/**
+ * Garde l'onglet « affiché » quand on le quitte ou qu'on réduit la fenêtre.
+ *
+ * Chrome cesse de dessiner un onglet masqué, et Facebook n'y charge alors plus
+ * rien. Un onglet capturé, lui, continue d'être dessiné. L'image arrive dans un
+ * document invisible de l'extension, qui ne l'enregistre ni ne l'envoie.
+ *
+ * Chrome ne l'accorde qu'à l'onglet où l'on vient d'ouvrir la popup. Sinon,
+ * renvoie la raison : le moteur continue avec la seule horloge de secours.
+ */
+async function garderAffiche(tabId, lancement) {
+  try {
+    const { ongletCapture } = await chrome.storage.session.get('ongletCapture');
+    if (ongletCapture === tabId && (await chrome.offscreen.hasDocument())) {
+      await chrome.storage.session.set({ lancement }); // déjà capturé : on garde
+      return true;
+    }
+    await relacherOnglet();
+    const id = await identifiantDeCapture(tabId);
+    await chrome.offscreen.createDocument({
+      url: 'src/offscreen/offscreen.html',
+      reasons: ['USER_MEDIA'],
+      justification: 'Garder l’onglet Facebook actif pendant que l’on travaille ailleurs.',
+    });
+    await chrome.storage.session.set({ ongletCapture: tabId, lancement });
+    const r = await chrome.runtime.sendMessage({ type: 'FBAI_CAPTURE', id });
+    if (!r?.ok) throw new Error(r?.error || 'capture refusée');
+    return true;
+  } catch (err) {
+    await relacherOnglet();
+    return err.message;
+  }
+}
+
+/** Chrome met un instant à libérer une capture qui vient de s'arrêter. */
+async function identifiantDeCapture(tabId) {
+  for (let essai = 1; ; essai += 1) {
+    try {
+      return await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    } catch (err) {
+      if (essai >= 10 || !/active stream/i.test(err.message)) throw err;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+}
+
+/** Arrête la capture ; avec un identifiant, seulement si c'est cet onglet. */
+async function relacherOnglet(tabId) {
+  const { ongletCapture } = await chrome.storage.session.get('ongletCapture');
+  if (tabId !== undefined && ongletCapture !== tabId) return;
+  await chrome.storage.session.remove('ongletCapture');
+  await chrome.offscreen.closeDocument().catch(() => {});
+}
+
+/** Lance le moteur dans l'onglet, en le gardant actif si c'est demandé. */
+async function demarrer(tabId, config) {
+  let ongletGarde = false;
+  const lancement = Date.now();
+  if (config?.continuerEnArrierePlan) {
+    // Chrome peut décharger un onglet inactif pour économiser la mémoire.
+    chrome.tabs.update(tabId, { autoDiscardable: false }).catch(() => {});
+    ongletGarde = await garderAffiche(tabId, lancement);
+  }
+  return sendToTab(tabId, { type: 'FBAI_START', config: { ...config, ongletGarde, lancement } });
 }
 chrome.tabs.onRemoved.addListener(oublierEtat);
 chrome.tabs.onUpdated.addListener((tabId, info) => {
@@ -82,6 +149,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'FBAI_STATUS') {
     lastStatus = { ...message.payload, tabId: sender.tab?.id ?? null, at: Date.now() };
     chrome.runtime.sendMessage({ type: 'FBAI_STATUS_BROADCAST', payload: lastStatus }).catch(() => {});
+    if (message.payload?.running === false && sender.tab) {
+      // Relancer aussitôt après un arrêt : la fin de l'ancien lancement ne doit
+      // pas couper la capture du nouveau.
+      chrome.storage.session.get('lancement').then(({ lancement }) => {
+        if (message.payload.config?.lancement === lancement) relacherOnglet(sender.tab.id);
+      });
+    }
     return false;
   }
 
@@ -94,13 +168,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      // Chrome peut décharger un onglet inactif pour économiser la mémoire.
-      if (message.type === 'POPUP_START' && message.config?.continuerEnArrierePlan) {
-        chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
-      }
-
       const relay = {
-        POPUP_START: { type: 'FBAI_START', config: message.config },
         POPUP_STOP: { type: 'FBAI_STOP' },
         POPUP_PAUSE: { type: 'FBAI_PAUSE' },
         POPUP_STATE: { type: 'FBAI_STATE' },
@@ -111,7 +179,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }[message.type];
 
       try {
-        const response = await sendToTab(tab.id, relay);
+        const response =
+          message.type === 'POPUP_START'
+            ? await demarrer(tab.id, message.config)
+            : await sendToTab(tab.id, relay);
         sendResponse({ ok: true, response, lastStatus });
       } catch (err) {
         sendResponse({

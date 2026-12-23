@@ -17,7 +17,7 @@ const DEFAULTS = {
   skipAlreadyInvited: true,
   stopOnBlock: true,
   includeCommenters: false,
-  continuerEnArrierePlan: false,
+  continuerEnArrierePlan: true,
 };
 
 const el = (id) => document.getElementById(id);
@@ -43,6 +43,9 @@ const fields = {
 async function loadSettings() {
   const stored = await chrome.storage.sync.get('config');
   const cfg = { ...DEFAULTS, ...(stored.config || {}) };
+  // Avant la 1.11, l'arrière-plan était désactivé d'office : ce « non » n'était
+  // pas un choix. Une seule fois, on passe donc au nouveau réglage par défaut.
+  if (!stored.config?.fondParDefaut) cfg.continuerEnArrierePlan = true;
 
   fields.maxPosts.value = cfg.maxPosts;
   fields.maxInvites.value = cfg.maxInvites;
@@ -83,6 +86,7 @@ function readSettings() {
     stopOnBlock: fields.stopOnBlock.checked,
     includeCommenters: fields.includeCommenters.checked,
     continuerEnArrierePlan: fields.continuerEnArrierePlan.checked,
+    fondParDefaut: true,
   };
 }
 
