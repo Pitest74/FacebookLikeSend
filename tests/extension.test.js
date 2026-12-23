@@ -202,6 +202,18 @@ const SCENARIOS = {
   },
   async 'popup : rechargement, fermeture, relance'(x, ok) {
     await x.aller('&posts=4');
+    // Taper sans quitter le champ, puis fermer : le réglage doit rester.
+    await x.popup.evaluate(() => { document.getElementById('settings').open = true; });
+    const avant = await x.popup.inputValue('#maxPosts');
+    await x.popup.fill('#maxPosts', '3');
+    await x.popup.waitForTimeout(200);
+    await x.popup.reload();
+    await x.popup.waitForTimeout(500);
+    ok('réglage gardé sans quitter le champ', await x.popup.inputValue('#maxPosts'), '3');
+    await x.popup.evaluate(() => { document.getElementById('settings').open = true; });
+    await x.popup.fill('#maxPosts', avant);
+    await x.popup.waitForTimeout(200);
+
     await x.lancer();
     await x.fb.waitForTimeout(1200);
     await x.popup.reload();

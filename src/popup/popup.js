@@ -90,7 +90,9 @@ async function saveSettings() {
   await chrome.storage.sync.set({ config: readSettings() });
 }
 
-Object.values(fields).forEach((input) => input.addEventListener('change', saveSettings));
+// « input » et non « change » : la popup se ferme au premier clic à côté, et un
+// chiffre à peine tapé serait perdu.
+Object.values(fields).forEach((input) => input.addEventListener('input', saveSettings));
 
 /* ------------------------------------------------------------------ */
 /* Affichage                                                           */
