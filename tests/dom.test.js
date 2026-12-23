@@ -153,14 +153,39 @@ window.document.body.innerHTML = `
       <a href="/profile.php?id=777">Luc Petit</a>
     </div>
   </div>`;
-check('postKey stable', D.postKey(D.findPosts()[0]), 'path:/MaPage/posts/123456');
-// Sans permalien, la clé dérive du texte : elle doit rester figée même quand
-// des commentaires se chargent ensuite dans la publication.
-window.document.body.innerHTML = '<div role="article">Texte initial</div>';
-const noLink = window.document.querySelector('div[role="article"]');
-const key1 = D.postKey(noLink);
-noLink.innerHTML = 'Texte initial<div role="article">un commentaire arrivé après</div>';
-check('postKey figée après chargement de commentaires', D.postKey(noLink), key1);
+check('clé tirée du permalien', D.postKeys(D.findPosts()[0])[0], '/MaPage/posts/123456');
+
+// Sans permalien, la clé vient du contenu : ni l'heure, ni les compteurs, ni un
+// commentaire arrivé après ne doivent la changer.
+const sansLien = (texte, heure, commentaire = '') => `
+  <div><div><a href="#">${heure}</a><p>${texte}</p>${RANGEE}</div>${commentaire}</div>`;
+const cle = (html) => {
+  window.document.body.innerHTML = html;
+  return D.postKeys(D.findPosts()[0])[0];
+};
+const JOUR1 = 'Le marché de Noël ouvre, jour 1 sur la place';
+const JOUR2 = 'Le marché de Noël ouvre, jour 2 sur la place';
+check('clé insensible à l’heure et aux commentaires',
+  cle(sansLien(JOUR1, '2 h')) ===
+    cle(sansLien(JOUR1, '3 h', '<div role="article" aria-label="Commentaire de Luc">Bravo pour cette belle initiative !</div>')),
+  true);
+check('deux publications presque identiques restent distinctes',
+  cle(sansLien(JOUR1, '2 h')) === cle(sansLien(JOUR2, '2 h')), false);
+
+// Rangée d'actions réduite à des icônes, et réaction déjà posée.
+window.document.body.innerHTML = `<div><div role="button" aria-label="Modifier la réaction J’adore"><i></i></div>
+  <div role="button" aria-label="Laisser un commentaire"><i></i></div></div>`;
+check('rangée d’icônes reconnue', D.findPosts().length, 1);
+
+for (const [t, attendu] of [
+  ['435', true], ['1,2 K', true], ['👍❤️ 88', true], ['28 Toutes les réactions : 28', true],
+  ['12 commentaires', false], ['672 vues', false], ['3 j', false],
+]) check(`isCountText « ${t} »`, D.isCountText(t), attendu);
+
+for (const [h, attendu] of [
+  ['#', null], ['https://exemple.fr/subscribe', null], ['/hashtag/noel', null],
+  ['/profile.php?id=9', 'id:9'], ['/marie.dupont?comment_id=5', 'u:marie.dupont'],
+]) check(`profil de « ${h} »`, window.FBAI.utils.profileIdFromHref(h), attendu);
 
 window.document.body.innerHTML = `
   <div role="article">

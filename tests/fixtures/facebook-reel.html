@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<title>Facebook (réplique)</title>
+<!--
+  Réplique calquée sur les journaux réels des 5 et 6 août 2026, et non sur une
+  mise en page idéale :
+   - publications SANS role="article" ;
+   - « Voir qui a réagi » est un span role="toolbar" qui n'ouvre RIEN quand on
+     clique dessus : ce sont ses icônes et le nombre voisin qui ouvrent ;
+   - la fenêtre apparaît vide, puis son nœud est REMPLACÉ par la vraie liste ;
+   - le fil se charge par morceaux quand on approche du bas.
+
+  Paramètres d'URL :
+   mode=page|perso     perso : « Ajouter » au lieu de « Inviter »
+   rangee=texte|icones icones : J'aime / Commenter / Partager sans aucun texte
+   compteur=nombre|phrase  phrase : « Toutes les réactions : 28 »
+   posts=N  lignes=N  limite=N (invitations acceptées avant refus)
+   io=1  le fil ne se charge que si l'onglet est affiché (IntersectionObserver)
+   recouvre=1  la 1re publication a déjà été aimée d'un « J'adore »
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px system-ui; background: #f0f2f5; }
+  .barre { position: fixed; inset: 0 0 auto 0; height: 56px; background: #fff; z-index: 10; }
+  #fil { width: 680px; margin: 0 auto; padding-top: 72px; min-height: 1200px; }
+  .bloc { background: #fff; border-radius: 8px; margin-bottom: 16px; padding: 12px; }
+  .media { height: 900px; background: #222; margin: 8px 0; }
+  .ligne { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; }
+  .ligne > div, .ligne > span { display: inline-flex; align-items: center; gap: 4px; }
+  [role=button] { cursor: pointer; }
+  .actions > [role=button] { flex: 1; justify-content: center; display: flex; padding: 8px; }
+  img.r { width: 18px; height: 18px; background: #1877f2; border-radius: 9px; }
+  i.ic { width: 20px; height: 20px; display: inline-block; background: #888; }
+  .cache { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .voile { position: fixed; inset: 0; background: rgba(255,255,255,.8); display: flex; align-items: center; justify-content: center; z-index: 20; }
+  .boite { background: #fff; width: 548px; height: 440px; border-radius: 8px; box-shadow: 0 8px 30px #0004; display: flex; flex-direction: column; }
+  .liste { overflow-y: auto; flex: 1; padding: 0 16px; }
+  .pers { height: 56px; display: flex; align-items: center; gap: 12px; }
+  .pers .av { width: 40px; height: 40px; border-radius: 20px; background: #bbb; display: block; }
+  .pers .nom { flex: 1; }
+  .pill { padding: 8px 12px; border-radius: 6px; background: #e4e6eb; font-weight: 600; }
+  .com { margin: 8px 0 8px 40px; }
+</style>
+</head>
+<body>
+<div class="barre"></div>
+<div role="main"><div id="fil"></div></div>
+<script>
+const P = new URLSearchParams(location.search);
+const MODE = P.get('mode') || 'page';
+const RANGEE = P.get('rangee') || 'texte';
+const COMPTEUR = P.get('compteur') || 'nombre';
+const NB = +(P.get('posts') || 6);
+const LIGNES = +(P.get('lignes') || 4);
+const LIMITE = +(P.get('limite') || 0);
+const ACCUEIL = location.pathname === '/';
+
+window.__INVITES = [];      // noms réellement invités
+window.__OUVERTES = [];     // publications dont la liste a été ouverte
+window.__INTERDITS = [];    // clics qui n'auraient JAMAIS dû partir
+
+const fil = document.getElementById('fil');
+const PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const interdit = (n) => (e) => { e.stopPropagation(); window.__INTERDITS.push(n); };
+
+function action(nom, aria, n, i) {
+  const contenu = RANGEE === 'texte'
+    ? `<i class="ic"></i><span>${nom}</span>`
+    : `<i class="ic"></i>${n ? `<span>${n}</span>` : ''}`;
+  return `<div role="button" tabindex="0" aria-label="${aria}" data-interdit="${nom} #${i}">${contenu}</div>`;
+}
+
+function publication(i) {
+  const total = LIGNES;
+  const b = document.createElement('div');
+  b.className = 'bloc';
+  const nombre = COMPTEUR === 'nombre'
+    ? `<span>${total}</span>`
+    : `<span aria-hidden="true">${total}</span><div class="cache">Toutes les réactions :</div><span class="cache">${total}</span>`;
+  // Deux publications sur trois ont déjà des commentaires affichés.
+  const coms = i % 3 === 0 ? '' : `
+    <div class="com" role="article" aria-label="Commentaire de Michèle Tabary, il y a 2 semaines">
+      <a href="/michele.tabary?comment_id=1">Michèle Tabary</a> <span>Bravo pour cette démarche</span>
+      <div class="ligne"><span>
+        <div role="button" tabindex="0" aria-label="J’aime" data-interdit="J’aime du commentaire #${i}"><i class="ic"></i></div>
+        <div role="button" tabindex="0" data-interdit="Répondre #${i}">Répondre</div>
+        <div role="button" tabindex="0" aria-label="1 réaction ; découvrez qui a réagi" data-interdit="réactions du commentaire #${i}"><img class="r" src="${PX}" alt="">1</div>
+      </span></div>
+    </div>`;
+  b.innerHTML = `
+    <div><a href="/profile.php?id=61585108048970&__tn__=-UC">Les Pépites du Chablais</a>
+      <a href="#" role="link" tabindex="0">${i + 1} j</a></div>
+    <div>Texte de la publication numéro ${i + 1}, avec <a href="https://exemple.fr/subscribe">un lien externe</a>.</div>
+    <div class="media"></div>
+    <div><div>
+      <div class="ligne">
+        <div>
+          <span role="toolbar" aria-label="Voir qui a réagi"><span>
+            <div role="button" tabindex="0" aria-label="J’aime : ${total} personnes" data-ouvre="${i}"><img class="r" src="${PX}" alt=""></div>
+          </span></span>
+          <div role="button" tabindex="0" data-ouvre="${i}">${nombre}</div>
+        </div>
+        <div>
+          <div role="button" tabindex="0" data-interdit="ouvrir les commentaires #${i}"><span>3 commentaires</span></div>
+          <div role="button" tabindex="0" data-interdit="ouvrir les partages #${i}"><span>2 partages</span></div>
+        </div>
+      </div>
+    </div></div>
+    <div><div class="ligne actions">
+      ${i === 0 && P.get('recouvre')
+        ? action('J’adore', 'Modifier la réaction J’adore', total, i)
+        : action('J’aime', 'J’aime', total, i)}
+      ${action('Commenter', 'Laisser un commentaire', 3, i)}
+      ${action('Partager', 'Envoyez ceci à vos ami(e)s ou publiez-le sur votre profil.', 2, i)}
+    </div></div>
+    ${coms}
+    <div class="ligne"><div role="textbox" contenteditable="true" aria-label="Commenter en tant que Les Pépites du Chablais">&nbsp;</div>
+      <div role="button" tabindex="-1" aria-disabled="true" aria-label="Commenter" data-interdit="publier un commentaire #${i}"><i class="ic"></i></div></div>`;
+  b.querySelectorAll('[data-interdit]').forEach((x) => x.addEventListener('click', interdit(x.dataset.interdit)));
+  b.querySelectorAll('[data-ouvre]').forEach((x) => x.addEventListener('click', () => ouvrir(i)));
+  fil.appendChild(b);
+}
+
+/* Le fil se charge par trois, 900 ms après l'approche du bas. */
+let faits = 0, encours = false;
+function charger() {
+  if (encours || faits >= NB) return;
+  encours = true;
+  setTimeout(() => {
+    for (let k = 0; k < 3 && faits < NB; k++) publication(faits++);
+    encours = false;
+  }, faits ? 900 : 400);
+}
+charger();
+if (P.get('io')) {
+  const fin = document.body.appendChild(document.createElement('div'));
+  fin.style.height = '10px';
+  new IntersectionObserver((e) => e[0].isIntersecting && charger(), { rootMargin: '600px' }).observe(fin);
+} else addEventListener('scroll', () => {
+  if (scrollY + innerHeight > document.documentElement.scrollHeight - 600) charger();
+});
+
+const dejaInvite = new Set(JSON.parse(sessionStorage.getItem('dejaInvite') || '[]'));
+
+function personne(i, k) {
+  const nom = k === 0 ? 'Allauburo' : `Personne ${i + 1}-${k}`;
+  const id = k === 0 ? '100' : `9${i}0${k}`;
+  const d = document.createElement('div');
+  const etat = k === 0 ? 'Suivi(e)' : MODE === 'perso' ? 'Ajouter' : dejaInvite.has(id) ? 'Invité(e)' : 'Inviter';
+  const grise = etat !== 'Inviter' && etat !== 'Ajouter';
+  d.innerHTML = `<div class="pers"><div><a href="/profile.php?id=${id}&__tn__=%3C" aria-label="${nom}" tabindex="-1"><span class="av"></span></a></div>
+    <div class="nom"><div><div><span><a role="link" href="/profile.php?id=${id}&__tn__=-U">${nom}</a></span></div></div></div>
+    <div><div><div><div role="button" class="pill" aria-label="${etat}" ${grise ? 'aria-disabled="true"' : 'tabindex="0"'}><div><span><span>${etat}</span></span></div></div></div></div></div></div>`;
+  const bt = d.querySelector('.pill');
+  if (etat === 'Inviter') bt.addEventListener('click', () => {
+    if (bt.getAttribute('aria-disabled')) return;
+    bt.setAttribute('aria-disabled', 'true');
+    setTimeout(() => {
+      if (LIMITE && window.__INVITES.length >= LIMITE) { bt.removeAttribute('aria-disabled'); return; } // refus silencieux
+      window.__INVITES.push(nom); dejaInvite.add(id);
+      sessionStorage.setItem('dejaInvite', JSON.stringify([...dejaInvite]));
+      bt.setAttribute('aria-label', 'Invité(e)');
+      bt.querySelector('span span').textContent = 'Invité(e)';
+    }, 300);
+  });
+  if (etat === 'Ajouter') bt.addEventListener('click', interdit('Ajouter ' + nom));
+  return d;
+}
+
+let voile = null;
+function ouvrir(i) {
+  if (voile) return;
+  voile = document.createElement('div');
+  voile.className = 'voile';
+  // 1. Coquille : une fenêtre sans texte, une seule image.
+  voile.innerHTML = `<div role="dialog" class="boite"><img src="${PX}" width="32" height="32"></div>`;
+  document.body.appendChild(voile);
+  window.__OUVERTES.push(i);
+  setTimeout(() => {
+    if (!voile) return;
+    // 2. Le nœud est remplacé, pas rempli.
+    voile.innerHTML = `<div role="dialog" class="boite" aria-label="Réactions"><div class="ligne" style="padding:12px 16px">
+      <div role="tablist"><div role="tab" tabindex="0">Toutes</div></div>
+      <div role="button" tabindex="0" aria-label="Fermer" class="pill"><i class="ic"></i></div></div><div class="liste"></div></div>`;
+    voile.querySelector('[aria-label=Fermer]').addEventListener('click', () => { voile.remove(); voile = null; });
+    const liste = voile.querySelector('.liste');
+    let n = 0, c = false;
+    const lot = () => { for (let k = 0; k < 10 && n < LIGNES; k++) liste.appendChild(personne(i, n++)); };
+    lot();
+    liste.addEventListener('scroll', () => {
+      if (c || n >= LIGNES || liste.scrollTop + liste.clientHeight < liste.scrollHeight - 80) return;
+      c = true; setTimeout(() => { lot(); c = false; }, 700);
+    });
+  }, 900);
+}
+if (ACCUEIL) document.title = 'Fil d’actualité';
+</script>
+</body>
+</html>

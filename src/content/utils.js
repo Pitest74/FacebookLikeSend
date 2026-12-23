@@ -8,11 +8,20 @@ window.FBAI = window.FBAI || {};
 FBAI.utils = (() => {
   /**
    * Attente de base. Quand le maintien en arrière-plan est actif, elle passe
-   * par le Web Worker : les minuteurs d'un onglet masqué sont sinon ralentis
-   * jusqu'à un déclenchement par minute.
+   * par le service worker : les minuteurs d'un onglet masqué sont sinon
+   * ralentis jusqu'à un déclenchement par minute.
    * Résolution paresseuse — keepalive.js est chargé après ce fichier.
+   *
+   * `diviseur` vaut toujours 1 en usage réel ; les tests l'augmentent pour ne
+   * pas attendre les vraies pauses.
    */
-  const sleep = (ms) => {
+  let diviseur = 1;
+  const reglerDiviseur = (n) => {
+    diviseur = n > 0 ? n : 1;
+  };
+
+  const sleep = (msReel) => {
+    const ms = msReel / diviseur;
     const ka = window.FBAI && FBAI.keepalive;
     if (ka && ka.estActif()) return ka.dormir(ms);
     return new Promise((r) => setTimeout(r, ms));
@@ -69,17 +78,29 @@ FBAI.utils = (() => {
     return true;
   }
 
-  /** Identifiant stable d'un profil à partir d'un lien Facebook. */
+  /** Premiers segments d'URL Facebook qui ne désignent pas une personne. */
+  const PAS_UN_PROFIL = new Set([
+    'photo', 'photo.php', 'permalink.php', 'story.php', 'groups', 'watch', 'events',
+    'help', 'hashtag', 'reel', 'reels', 'stories', 'marketplace', 'settings', 'share',
+    'sharer', 'l.php', 'policies', 'privacy', 'notifications', 'messages', 'ads', 'business',
+    'gaming', 'pages', 'professional_dashboard', 'login', 'media', 'videos', 'posts',
+  ]);
+
+  /**
+   * Identifiant stable d'un profil à partir d'un lien Facebook.
+   * « # » et les liens vers d'autres sites sont écartés : le premier désigne la
+   * page courante, et les seconds donnaient de faux profils (« u:subscribe »).
+   */
   function profileIdFromHref(href) {
-    if (!href) return null;
+    if (!href || href.startsWith('#')) return null;
     try {
       const url = new URL(href, location.origin);
-      const id = url.searchParams.get('id');
-      if (id) return `id:${id}`;
+      if (!/(^|\.)facebook\.com$/.test(url.hostname)) return null;
       const seg = url.pathname.split('/').filter(Boolean)[0];
-      if (!seg) return null;
-      if (['photo', 'photo.php', 'permalink.php', 'groups', 'watch', 'events'].includes(seg)) {
-        return null;
+      if (!seg || PAS_UN_PROFIL.has(seg)) return null;
+      if (seg === 'profile.php') {
+        const id = url.searchParams.get('id');
+        return id ? `id:${id}` : null;
       }
       return `u:${decodeURIComponent(seg)}`;
     } catch (_) {
@@ -89,6 +110,7 @@ FBAI.utils = (() => {
 
   return {
     sleep,
+    reglerDiviseur,
     randInt,
     humanPause,
     waitFor,

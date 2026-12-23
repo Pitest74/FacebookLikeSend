@@ -25,6 +25,7 @@ FBAI.i18n = {
   ALREADY_INVITED_EXACT: [
     'invité',
     'invitée',
+    'invité(e)',
     'invited',
     'invitation envoyée',
     'invitation envoyee',
@@ -53,7 +54,7 @@ FBAI.i18n = {
 
   /** Fragments d'aria-label d'un bouton d'invitation (« Inviter Marie à aimer la Page »). */
   INVITE_ARIA_PREFIX: ['inviter', 'invite'],
-  INVITE_ARIA_HINT: ['aimer', 'like'],
+  INVITE_ARIA_HINT: ['aimer', 'like', 'suivre', 'follow'],
 
   /**
    * Boutons d'action sous une publication. Ils ne doivent JAMAIS être cliqués :
@@ -109,10 +110,38 @@ FBAI.i18n = {
     'view reactions',
   ],
 
-  /** Libellés exacts des trois actions d'une publication, pris séparément. */
+  /**
+   * Boutons d'action d'une publication.
+   *
+   * Facebook affiche tantôt un mot (« Commenter »), tantôt une simple icône
+   * dont seul l'aria-label parle (« Laisser un commentaire »). Les deux formes
+   * sont donc décrites. Comparaisons sur un texte dé-accentué, apostrophes
+   * droites.
+   */
+  LIKE_WORDS: [
+    "j'aime", "j'adore", 'solidaire', 'solidarite', 'haha', 'wouah', 'triste', 'grrr',
+    'like', 'love', 'care', 'wow', 'sad', 'angry',
+  ],
+  LIKE_ARIA_PREFIXES: ['reagir', 'react', 'supprimer', 'modifier', 'changer', 'remove', 'change'],
+  COMMENT_WORDS: ['commenter', 'comment'],
+  COMMENT_ARIA_PREFIXES: [
+    'commenter', 'laisser un commentaire', 'laissez un commentaire', 'ecrire un commentaire',
+    'leave a comment', 'write a comment', 'comment',
+  ],
+
+  /** Conservés pour le journal et le diagnostic. */
   LIKE_LABELS: ["j'aime", 'j’aime', 'like'],
   COMMENT_LABELS: ['commenter', 'comment'],
   SHARE_LABELS: ['partager', 'share'],
+
+  /** Compteurs voisins de celui des réactions, à ne pas confondre avec lui. */
+  OTHER_COUNTERS: /comment|partage|share|vue|view|lecture|play/,
+
+  /** Demande d'ami : n'apparaît que si l'on navigue avec un profil personnel. */
+  FRIEND_BUTTONS: ['ajouter', 'ajouter ami(e)', 'ajouter un ami', 'ajouter en ami(e)', 'add friend', 'add'],
+
+  /** Invitation déjà faite : prouve que c'est bien la Page qui navigue. */
+  INVITED_EXACT: ['invité', 'invitée', 'invité(e)', 'invited', 'invitation envoyée', 'invite sent'],
 
   /** Noms des réactions, dé-accentués : servent à identifier leurs icônes. */
   REACTION_NAMES: [
@@ -151,7 +180,9 @@ FBAI.i18n = {
   ],
 
   /** Préfixe d'aria-label d'un commentaire (« Commentaire de Jean Dupont »). */
-  COMMENT_ARIA_PREFIX: ['commentaire de', 'comment by', 'commentaire par'],
+  COMMENT_ARIA_PREFIX: [
+    'commentaire de', 'comment by', 'commentaire par', 'réponse de', 'reply by', 'répondre de',
+  ],
 
   /** Signes d'un blocage temporaire ou d'un captcha : on arrête tout immédiatement. */
   BLOCK_PHRASES: [

@@ -11,289 +11,280 @@ FBAI.dom = (() => {
   const { text, isVisible, deburr, profileIdFromHref } = FBAI.utils;
   const i18n = FBAI.i18n;
 
+  const BOUTONS = '[role="button"], button';
+
+  /** Libellé accessible, dé-accentué, apostrophes droites. */
+  const aria = (el) =>
+    deburr((el.getAttribute('aria-label') || '').toLowerCase())
+      .replace(/[’ʼ]/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  /**
+   * Texte d'un élément, ou '' s'il est trop long pour être un bouton.
+   * innerText force un calcul de mise en page : l'appeler sur chaque bloc d'un
+   * fil Facebook figeait l'onglet plusieurs secondes.
+   */
+  const texteCourt = (el) =>
+    (el.textContent || '').length > 160 ? '' : deburr(text(el)).replace(/[’ʼ]/g, "'");
+
+  /** L'élément est-il dans un commentaire (ou une réponse) ? */
+  function dansUnCommentaire(el) {
+    const article = el.closest('[role="article"][aria-label]');
+    return (
+      !!article &&
+      i18n.contains((article.getAttribute('aria-label') || '').toLowerCase(), i18n.COMMENT_ARIA_PREFIX)
+    );
+  }
+
   /* ------------------------------------------------------------------ */
   /* Publications                                                        */
   /* ------------------------------------------------------------------ */
 
-  /** Toutes les publications actuellement dans le DOM, dans l'ordre d'affichage. */
   /**
-   * L'élément contient-il la rangée d'actions d'une publication ?
-   *
-   * « J'aime » ET « Commenter » côte à côte : c'est la signature d'une vraie
-   * publication, et elle ne dépend d'aucun attribut que Facebook fait varier.
+   * Bouton qui AIME la publication (déjà utilisé ou non).
+   * « J'aime : 22 personnes » contient un chiffre : c'est un bouton de
+   * consultation, pas une action.
    */
-  function hasActionRow(el) {
-    const libelles = Array.from(el.querySelectorAll('[role="button"], button'))
-      .filter(isVisible)
-      .map((b) => text(b));
+  function isLikeButton(el) {
+    const l = aria(el);
+    if (/\d/.test(l) || l.length > 60) return false;
+    if (i18n.LIKE_WORDS.includes(texteCourt(el)) || i18n.LIKE_WORDS.includes(l)) return true;
     return (
-      libelles.some((t) => i18n.isExactly(t, i18n.LIKE_LABELS)) &&
-      libelles.some((t) => i18n.isExactly(t, i18n.COMMENT_LABELS))
+      i18n.LIKE_ARIA_PREFIXES.some((p) => l === p || l.startsWith(p + ' ')) &&
+      (/^(reagir|react)/.test(l) || i18n.LIKE_WORDS.some((m) => l.includes(m)))
     );
+  }
+
+  /** Bouton « Commenter », en toutes lettres ou réduit à une icône. */
+  function isCommentButton(el) {
+    if (el.getAttribute('aria-disabled') === 'true') return false; // envoi d'un commentaire vide
+    if (i18n.COMMENT_WORDS.includes(texteCourt(el))) return true;
+    const l = aria(el);
+    if (!l || l.length > 40) return false;
+    return i18n.COMMENT_ARIA_PREFIXES.some((p) => l === p || l.startsWith(p + ' '));
   }
 
   /**
-   * Reconstitue les publications à partir de leur rangée d'actions.
+   * Rangées « J'aime / Commenter » de la page : une par publication.
    *
-   * Repli indispensable : selon la version de la Page, Facebook n'utilise pas
-   * role="article" pour ses publications. S'y fier seul faisait conclure
-   * « aucune publication » sur un fil pourtant rempli.
+   * On part du bouton « Commenter », unique par publication, et non de
+   * « J'aime », que chaque commentaire possède aussi.
    */
-  /** Nombre de boutons « J'aime » visibles dans un sous-arbre. */
-  function compterJaime(el) {
-    return Array.from(el.querySelectorAll('[role="button"], button')).filter(
-      (b) => isVisible(b) && i18n.isExactly(text(b), i18n.LIKE_LABELS)
-    ).length;
-  }
+  function actionRows(root = document) {
+    const rangees = [];
+    for (const bouton of root.querySelectorAll(BOUTONS)) {
+      if (!isCommentButton(bouton) || !isVisible(bouton)) continue;
+      if (bouton.closest('div[role="dialog"]') || dansUnCommentaire(bouton)) continue;
 
-  function findPostsByActionRow() {
-    const boutonsJaime = Array.from(document.querySelectorAll('[role="button"], button')).filter(
-      (el) => isVisible(el) && i18n.isExactly(text(el), i18n.LIKE_LABELS)
-    );
-
-    const trouves = [];
-
-    for (const bouton of boutonsJaime) {
-      if (bouton.closest('div[role="dialog"]')) continue;
-
-      // On remonte jusqu'au plus petit bloc contenant toute la rangée…
       let noeud = bouton.parentElement;
-      let depth = 0;
-      while (noeud && depth < 12 && !hasActionRow(noeud)) {
-        noeud = noeud.parentElement;
-        depth += 1;
+      for (let i = 0; noeud && i < 8; i += 1, noeud = noeud.parentElement) {
+        const aJaime = Array.from(noeud.querySelectorAll(BOUTONS)).some(
+          (b) => isLikeButton(b) && !dansUnCommentaire(b)
+        );
+        if (aJaime) {
+          if (!rangees.includes(noeud)) rangees.push(noeud);
+          break;
+        }
       }
-      if (!noeud) continue;
-
-      // … puis encore un peu, pour englober le compteur de réactions qui se
-      // trouve juste au-dessus de la rangée. On s'arrête net avant un ancêtre
-      // qui contiendrait un second « J'aime » : il engloberait la publication
-      // voisine, et les deux n'en feraient plus qu'une.
-      let extra = 0;
-      while (
-        noeud.parentElement &&
-        extra < 4 &&
-        findReactionsCandidates(noeud).length === 0 &&
-        compterJaime(noeud.parentElement) <= 1
-      ) {
-        noeud = noeud.parentElement;
-        extra += 1;
-      }
-
-      if (!trouves.some((t) => t.contains(noeud) || noeud.contains(t))) trouves.push(noeud);
     }
-    return trouves;
+    // Une rangée qui en contient une autre n'est pas une rangée.
+    return rangees.filter((r) => !rangees.some((autre) => autre !== r && r.contains(autre)));
   }
+
+  const hasActionRow = (el) => actionRows(el).length > 0;
+
+  /** Conteneurs qu'une publication ne doit jamais englober. */
+  const estUneFrontiere = (el) =>
+    !el || el === document.body || el.matches('[role="main"], [role="feed"], main');
 
   /**
    * Publications du fil, dans l'ordre d'affichage.
-   * On privilégie role="article" quand il désigne de vraies publications, et on
-   * retombe sur la signature structurelle sinon.
+   *
+   * role="article" n'entre pas en compte : sur la Page réelle les publications
+   * ne le portent pas, alors que les COMMENTAIRES le portent. S'y fier faisait
+   * traiter les commentaires comme des publications.
+   *
+   * Chaque publication est le plus petit bloc qui contient sa rangée d'actions
+   * et son compteur, sans jamais déborder sur la rangée voisine.
    */
   function findPosts() {
-    const articles = Array.from(document.querySelectorAll('div[role="article"]')).filter((a) => {
-      // Les commentaires sont eux aussi des role="article" : on écarte ceux
-      // qui sont imbriqués dans une autre publication.
-      if (a.parentElement && a.parentElement.closest('div[role="article"]')) return false;
-      // Et ceux qui sont dans une modale (fenêtre des réactions, photo, etc.).
-      if (a.closest('div[role="dialog"]')) return false;
-      return isVisible(a);
-    });
-
-    // Union des deux sources plutôt qu'un choix : une page peut mélanger des
-    // publications marquées role="article" et d'autres qui ne le sont pas.
-    // Ne garder qu'une seule source ferait disparaître les secondes.
-    // Une publication est qualifiée par sa rangée d'actions OU par la présence
-    // d'un compteur de réactions : exiger les deux rejetterait une publication
-    // dont la rangée n'est pas encore rendue.
-    const articlesUtiles = articles.filter(
-      (a) => hasActionRow(a) || findReactionsCandidates(a).length > 0
-    );
-    const candidats = [...articlesUtiles, ...findPostsByActionRow()];
-
-    const tous = [];
-    for (const el of candidats) {
-      if (tous.some((t) => t === el || t.contains(el) || el.contains(t))) continue;
-      tous.push(el);
-    }
-
-    // Ordre d'affichage : le moteur traite les publications de haut en bas.
-    tous.sort((a, b) =>
-      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
-    );
-    return tous;
-  }
-
-  /**
-   * Clé stable pour ne pas retraiter deux fois la même publication.
-   * On la mémorise sur l'élément : sans permalien, la clé dérive du texte, qui
-   * change quand des commentaires se chargent — la publication serait alors
-   * traitée une seconde fois.
-   */
-  function postKey(article) {
-    if (article.dataset.fbaiKey) return article.dataset.fbaiKey;
-    const key = computePostKey(article);
-    article.dataset.fbaiKey = key;
-    return key;
-  }
-
-  function computePostKey(article) {
-    const link = article.querySelector(
-      'a[href*="/posts/"], a[href*="/permalink/"], a[href*="story_fbid="], a[href*="/videos/"]'
-    );
-    if (link && link.href) {
-      try {
-        const url = new URL(link.href, location.origin);
-        const fbid = url.searchParams.get('story_fbid');
-        if (fbid) return `story:${fbid}`;
-        return `path:${url.pathname}`;
-      } catch (_) {
-        /* on retombe sur l'empreinte texte */
+    const rangees = actionRows();
+    const posts = rangees.map((rangee) => {
+      let noeud = rangee;
+      for (let i = 0; i < 12 && findReactionsCandidates(noeud, rangee).length === 0; i += 1) {
+        const parent = noeud.parentElement;
+        if (estUneFrontiere(parent)) break;
+        if (rangees.some((r) => r !== rangee && parent.contains(r))) break;
+        noeud = parent;
       }
-    }
-    return `txt:${text(article).slice(0, 160)}`;
+      noeud.__fbaiRangee = rangee;
+      return noeud;
+    });
+    return posts.sort((x, y) =>
+      x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+    );
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Barre de réactions                                                  */
-  /* ------------------------------------------------------------------ */
-
-  /** Remonte jusqu'au conteneur cliquable le plus proche. */
-  function closestClickable(el) {
-    if (!el) return null;
-    return el.closest('[role="button"], a[role="link"], button') || null;
-  }
+  const rangeeDe = (post) => post.__fbaiRangee || actionRows(post)[0] || null;
 
   /**
-   * Un élément est-il l'un des boutons d'action de la publication
-   * (« J'aime », « Commenter », « Partager ») ?
+   * Clés d'une publication, pour ne pas la traiter deux fois.
    *
-   * Ce garde-fou est le plus important du fichier. Le bouton « J'aime » porte
-   * un aria-label du type « Réagir à cette publication : J'aime ». Une fois
-   * dé-accentué, « reagir » contient « reagi » — exactement le fragment qui
-   * servait à repérer le compteur de réactions. Sans cette exclusion,
-   * l'extension clique « J'aime » : elle aime la publication au nom de la Page
-   * et n'ouvre évidemment aucune liste.
+   * Plusieurs clés plutôt qu'une : Facebook remplace souvent le permalien par
+   * « # » jusqu'au survol, et détruit puis recrée les publications sorties de
+   * l'écran. Il suffit qu'UNE clé soit déjà connue.
+   */
+  function postKeys(post) {
+    const cles = [];
+    let zone = post;
+    for (let i = 0; i < 10 && (zone.textContent || '').length < 200; i += 1) {
+      const parent = zone.parentElement;
+      if (estUneFrontiere(parent) || actionRows(parent).length > 1) break;
+      zone = parent;
+    }
+    const lien = Array.from(
+      zone.querySelectorAll(
+        'a[href*="/posts/"], a[href*="/permalink/"], a[href*="story_fbid="], a[href*="/videos/"], a[href*="/reel/"]'
+      )
+    ).find((a) => !dansUnCommentaire(a));
+    if (lien) {
+      const url = new URL(lien.getAttribute('href'), location.origin);
+      cles.push(url.searchParams.get('story_fbid') || url.pathname);
+    }
+
+    // Le contenu : phrases et images. Les libellés courts (heure, compteurs)
+    // sont ignorés — ils changent, et ils sont identiques d'une publication à
+    // l'autre, ce qui en faisait passer deux pour la même.
+    const morceaux = [];
+    const marcheur = document.createTreeWalker(zone, NodeFilter.SHOW_TEXT);
+    for (let n = marcheur.nextNode(); n && morceaux.length < 3; n = marcheur.nextNode()) {
+      const t = n.data.replace(/\s+/g, ' ').trim();
+      const parent = n.parentElement;
+      if (t.length < 25 || parent.closest(BOUTONS) || dansUnCommentaire(parent)) continue;
+      morceaux.push(t.slice(0, 120));
+    }
+    for (const img of zone.querySelectorAll('img[src]')) {
+      if (morceaux.length >= 5) break;
+      if (img.getBoundingClientRect().width < 120 || dansUnCommentaire(img)) continue;
+      morceaux.push(img.src.split('?')[0].split('/').pop().slice(-60));
+    }
+    if (!morceaux.length) {
+      const reste = (zone.textContent || '').replace(/[\d\s]+/g, ' ').trim().slice(0, 200);
+      if (reste) morceaux.push(reste);
+    }
+    if (morceaux.length) cles.push(`contenu:${morceaux.join('|')}`);
+    return cles;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Compteur de réactions                                               */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Boutons d'action : à ne JAMAIS cliquer. « J'aime » ferait aimer la
+   * publication au nom de la Page.
    */
   function isEngagementAction(el) {
+    if (isLikeButton(el) || isCommentButton(el)) return true;
     if (i18n.isExactly(text(el), i18n.POST_ACTIONS)) return true;
-
-    const label = deburr((el.getAttribute('aria-label') || '').toLowerCase());
-    if (!label) return false;
-    return i18n.ACTION_LABEL_PREFIXES.some(
-      (p) => label === p || label.startsWith(p + ' ') || label.startsWith(p + ' :')
-    );
+    const l = aria(el);
+    // « J'aime : 22 personnes » commence comme une action, mais la consulte.
+    if (/^[^\d]+:\s*\d/.test(l)) return false;
+    return i18n.ACTION_LABEL_PREFIXES.some((p) => l === p || l.startsWith(p + ' '));
   }
 
-  /**
-   * Le texte est-il un compteur (« 435 », « 1,2 K ») ?
-   *
-   * Facebook rend parfois les pictogrammes de réaction sous forme d'images,
-   * parfois directement en texte dans le même nœud (« 👍❤️ 435 »). On les
-   * retire avant de tester, sans quoi un compteur parfaitement valide serait
-   * rejeté et la publication déclarée « sans réactions ».
-   */
+  /** « 435 », « 1,2 K », « 👍❤️ 88 », « 28 Toutes les réactions : 28 ». */
   function isCountText(t) {
-    if (!t || t.length > 24) return false;
-    const nettoye = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').trim();
-    return /^\d[\d\s.,\u00a0\u202f]*\s*[kKmM]?$/.test(nettoye) && nettoye.length <= 10;
+    if (!t || t.length > 80) return false;
+    const reste = deburr(t.toLowerCase())
+      .replace(/[\p{Extended_Pictographic}️‍]/gu, ' ')
+      .replace(/toutes les reactions|all reactions|:/g, ' ')
+      .trim();
+    return /^\d[\d\s.,  ]*(k|m|mille)?(\s+\d[\d\s.,  ]*(k|m|mille)?)*$/.test(reste);
   }
 
-  /** Cette icône est-elle identifiable comme une icône de réaction ? */
-  function isReactionIcon(icon) {
-    const alt = deburr(
-      (icon.getAttribute('alt') || icon.getAttribute('aria-label') || '').toLowerCase()
-    );
-    if (alt && i18n.REACTION_NAMES.some((n) => alt.includes(n))) return true;
-    return /reaction|emoji/i.test(icon.getAttribute('src') || '');
-  }
+  /** « Caroline et 27 autres personnes ». */
+  const isPeoplePhrase = (t) => /\b(et|and)\s+\d[\d\s.,]*\s*(k|m)?\s*(autres?|others?)\b/.test(t);
 
-  /** Petite image décorative, sans identification possible. */
-  function hasSmallIcon(el) {
-    return Array.from(
-      el.querySelectorAll('img, [data-visualcompletion="css-img"], svg, i')
-    ).some((icon) => {
-      const r = icon.getBoundingClientRect();
-      return r.width > 0 && r.width <= 28 && r.height <= 28;
-    });
-  }
-
-  const hasReactionIcon = (el) =>
-    Array.from(el.querySelectorAll('img, [aria-label], [data-visualcompletion="css-img"]')).some(
-      isReactionIcon
-    );
+  /** Icône « J'aime : 22 personnes » : ouvre la liste, limitée à cette réaction. */
+  const isReactionIconButton = (el) => {
+    const l = aria(el);
+    return /:\s*\d/.test(l) && i18n.LIKE_WORDS.some((m) => l.startsWith(m));
+  };
 
   /**
-   * Candidats pour ouvrir la liste des personnes ayant réagi, du plus sûr au
-   * plus incertain. Le moteur les essaie dans l'ordre : si le premier n'ouvre
-   * rien, il passe au suivant plutôt que d'abandonner la publication.
+   * Éléments susceptibles d'ouvrir la liste des réactions, du plus sûr au plus
+   * incertain. Le moteur les essaie dans l'ordre.
    *
-   * Exclusions appliquées à tous :
-   *  - les boutons d'action (« J'aime » et compagnie) ;
-   *  - tout élément porteur d'un href — cliquer le lien horodaté de l'en-tête,
-   *    qui affiche lui aussi une petite icône et des chiffres, ferait quitter
-   *    la page au lieu d'ouvrir une fenêtre ;
-   *  - tout ce qui appartient à un commentaire imbriqué plutôt qu'à la
-   *    publication elle-même.
+   * Le journal du 6 août a tranché l'ordre : l'élément étiqueté « Voir qui a
+   * réagi » est une simple barre (role="toolbar") qui n'ouvre RIEN. C'est le
+   * nombre placé juste après elle qui ouvre la liste complète.
    */
-  function findReactionsCandidates(article) {
-    const base = Array.from(
-      article.querySelectorAll('[role="button"], button, [tabindex="0"], span, div')
-    ).filter((el) => {
-      if (!isVisible(el)) return false;
-      if (el.closest('a[href]')) return false;
-      if (isEngagementAction(el)) return false;
-      // L'élément doit appartenir à CETTE publication et non à un commentaire
-      // imbriqué. Comparer à role="article" ne marche que si la publication en
-      // est un ; on écarte donc seulement ce qui est dans un article IMBRIQUÉ.
-      const proche = el.closest('div[role="article"]');
-      return !(proche && proche !== article && article.contains(proche));
-    });
+  function findReactionsCandidates(post, rangee = rangeeDe(post)) {
+    const acceptable = (el) =>
+      isVisible(el) &&
+      !el.closest('a[href]') &&
+      !dansUnCommentaire(el) &&
+      !(rangee && (rangee.contains(el) || el.contains(rangee))) &&
+      !isEngagementAction(el);
 
-    const cliquable = (el) =>
-      el.matches('[role="button"], button, [tabindex="0"]') ||
-      window.getComputedStyle(el).cursor === 'pointer';
+    const consulte = (el) => i18n.VIEW_REACTIONS_HINTS.some((h) => aria(el).includes(h));
+    const barres = Array.from(post.querySelectorAll('[role="toolbar"], [aria-label]')).filter(
+      (el) => consulte(el) && acceptable(el)
+    );
+    const boutons = Array.from(
+      post.querySelectorAll('[role="button"], button, [tabindex="0"]')
+    ).filter(acceptable);
+
+    /** Voisin direct d'une barre de réactions (trois niveaux au plus). */
+    const presDUneBarre = (el) =>
+      barres.some((barre) => {
+        if (barre.contains(el)) return false;
+        let zone = barre.parentElement;
+        for (let i = 0; zone && i < 3; i += 1, zone = zone.parentElement) {
+          if (zone.contains(el)) return true;
+        }
+        return false;
+      });
+    const autreCompteur = (el) => i18n.OTHER_COUNTERS.test(`${texteCourt(el)} ${aria(el)}`);
+    const nombre = (el) => {
+      const t = texteCourt(el);
+      return isCountText(t) || isPeoplePhrase(t);
+    };
 
     const rangs = [
-      // 1. Libellé de CONSULTATION explicite (« voir qui a réagi », « 435 réactions »).
-      (el) => {
-        const label = deburr((el.getAttribute('aria-label') || '').toLowerCase());
-        return label && i18n.VIEW_REACTIONS_HINTS.some((h) => label.includes(h));
-      },
-      // 2. Compteur pur accompagné d'icônes de réaction identifiées.
-      (el) => isCountText(text(el)) && hasReactionIcon(el) && cliquable(el),
-      // 3. Compteur pur accompagné d'une petite icône quelconque.
-      (el) => isCountText(text(el)) && hasSmallIcon(el) && cliquable(el),
-      // 4. Compteur pur cliquable, sans icône.
-      (el) => isCountText(text(el)) && cliquable(el),
+      boutons.filter((el) => nombre(el) && presDUneBarre(el)),
+      boutons.filter((el) => nombre(el) && !autreCompteur(el)),
+      boutons.filter((el) => isReactionIconButton(el)),
+      boutons.filter((el) => presDUneBarre(el) && !autreCompteur(el) && texteCourt(el)),
+      barres.filter((el) => el.matches(BOUTONS)),
+      barres,
     ];
-
-    const vus = new Set();
-    const ordonnes = [];
-    for (const correspond of rangs) {
-      for (const el of base) {
-        if (vus.has(el) || !correspond(el)) continue;
-        vus.add(el);
-        ordonnes.push(el);
-      }
+    if (!rangs.some((r) => r.length)) {
+      // Aucun rôle ARIA exploitable : un nombre au curseur « main ».
+      rangs.push(
+        Array.from(post.querySelectorAll('span, div')).filter(
+          (el) =>
+            (el.textContent || '').length <= 24 &&
+            isCountText(texteCourt(el)) &&
+            window.getComputedStyle(el).cursor === 'pointer' &&
+            acceptable(el)
+        )
+      );
     }
 
-    // Un même widget produit plusieurs candidats : le conteneur cliquable et
-    // les spans qu'il contient. On ne garde que le mieux classé de chaque
-    // groupe, sinon les trois essais du moteur retombent tous au même endroit
-    // et un candidat réellement différent n'est jamais tenté.
+    // Un même widget produit plusieurs candidats imbriqués : on ne garde que le
+    // mieux classé, sinon les essais retombent tous au même endroit.
     const distincts = [];
-    for (const el of ordonnes) {
-      if (distincts.some((d) => d.contains(el) || el.contains(d))) continue;
-      distincts.push(el);
+    for (const el of rangs.flat()) {
+      if (!distincts.some((d) => d.contains(el) || el.contains(d))) distincts.push(el);
     }
     return distincts;
   }
 
   /** Le meilleur candidat, ou null. */
-  function findReactionsButton(article) {
-    return findReactionsCandidates(article)[0] || null;
-  }
+  const findReactionsButton = (post) => findReactionsCandidates(post)[0] || null;
 
   /* ------------------------------------------------------------------ */
   /* Boîtes de dialogue                                                  */
@@ -404,6 +395,12 @@ FBAI.dom = (() => {
     return i18n.contains(text(dialog).slice(0, 120), i18n.REACTIONS_DIALOG_HINTS);
   }
 
+  /**
+   * Le clic a-t-il ouvert la publication elle-même (ses commentaires) plutôt
+   * que la liste des réactions ? Seule la première a un bouton « Commenter ».
+   */
+  const isPostDialog = (dialog) => Array.from(dialog.querySelectorAll(BOUTONS)).some(isCommentButton);
+
   /** Conteneur défilant d'une modale — c'est lui qu'il faut scroller, pas la page. */
   function findScroller(root) {
     const candidates = Array.from(root.querySelectorAll('div')).filter((el) => {
@@ -416,14 +413,18 @@ FBAI.dom = (() => {
     return candidates[0] || root;
   }
 
-  /** Bouton de fermeture d'une modale. */
+  /**
+   * Bouton de fermeture d'une modale. Quand Facebook empile deux fenêtres, la
+   * croix appartient à celle du dehors : on remonte donc si besoin.
+   */
   function findCloseButton(dialog) {
-    return (
-      Array.from(dialog.querySelectorAll('[aria-label]')).find((el) => {
-        const label = (el.getAttribute('aria-label') || '').toLowerCase();
-        return i18n.isExactly(label, i18n.CLOSE_ARIA) && isVisible(el);
-      }) || null
-    );
+    for (let d = dialog; d; d = d.parentElement?.closest('[role="dialog"]')) {
+      const croix = Array.from(d.querySelectorAll('[aria-label]')).find(
+        (el) => i18n.isExactly(el.getAttribute('aria-label'), i18n.CLOSE_ARIA) && isVisible(el)
+      );
+      if (croix) return croix;
+    }
+    return null;
   }
 
   /* ------------------------------------------------------------------ */
@@ -465,28 +466,58 @@ FBAI.dom = (() => {
     return nodes.filter(isInviteButton);
   }
 
-  /** Ligne (personne) à laquelle appartient un bouton, pour en extraire le profil. */
-  function rowOf(button) {
-    return (
-      button.closest('[role="listitem"]') ||
-      button.closest('li') ||
-      button.parentElement?.parentElement?.parentElement ||
-      button.parentElement
-    );
-  }
-
-  /** Identité approximative de la personne visée par un bouton d'invitation. */
+  /**
+   * Personne visée par un bouton d'invitation.
+   *
+   * On remonte jusqu'au premier bloc qui contient un lien de profil, en
+   * s'arrêtant avant d'englober la ligne d'une autre personne. Remonter d'un
+   * nombre fixe de niveaux donnait soit personne, soit — pire — la première
+   * personne de la liste pour tout le monde : les suivantes étaient alors
+   * écartées comme « déjà invitées ».
+   */
   function personOf(button) {
-    const row = rowOf(button);
-    if (!row) return { id: null, name: '' };
-
-    const link = Array.from(row.querySelectorAll('a[href]')).find((a) =>
-      profileIdFromHref(a.getAttribute('href'))
-    );
-    const id = link ? profileIdFromHref(link.getAttribute('href')) : null;
-    const name = link ? text(link) : text(row).split('inviter')[0].slice(0, 60);
-    return { id, name: (name || '').trim() };
+    for (let bloc = button.parentElement, i = 0; bloc && i < 10; bloc = bloc.parentElement, i += 1) {
+      if (bloc.matches('[role="dialog"]')) break;
+      const liens = Array.from(bloc.querySelectorAll('a[href]'))
+        .map((a) => ({ a, id: profileIdFromHref(a.getAttribute('href')) }))
+        .filter((l) => l.id);
+      const ids = new Set(liens.map((l) => l.id));
+      if (ids.size > 1) break;
+      if (ids.size === 1) {
+        const nom = liens.map((l) => text(l.a) || l.a.getAttribute('aria-label') || '').find(Boolean);
+        return { id: liens[0].id, name: (nom || '').trim() };
+      }
+    }
+    return { id: null, name: '' };
   }
+
+  /**
+   * La liste est-elle vue depuis un profil personnel ? « Ajouter » (en ami)
+   * tranche : une Page n'a pas d'amis. Encore faut-il qu'aucune invitation ne
+   * soit proposée ni déjà faite.
+   */
+  function isPersonalView(dialog) {
+    const libelles = Array.from(dialog.querySelectorAll(BOUTONS)).filter(isVisible).map((b) => text(b));
+    const a = (liste) => libelles.some((t) => i18n.isExactly(t, liste));
+    return a(i18n.FRIEND_BUTTONS) && !a(i18n.INVITE_EXACT) && !a(i18n.INVITED_EXACT);
+  }
+
+  /**
+   * Facebook a-t-il pris l'invitation en compte ? Le libellé doit avoir changé.
+   * Un bouton simplement grisé est peut-être encore en attente de réponse.
+   */
+  const inviteLabelChanged = (button) =>
+    !button.isConnected ||
+    !(
+      i18n.isExactly(text(button), i18n.INVITE_EXACT) ||
+      i18n.isExactly(button.getAttribute('aria-label'), i18n.INVITE_EXACT)
+    );
+
+  /** Personnes déjà invitées ou déjà abonnées dans une liste. */
+  const countDone = (dialog) =>
+    Array.from(dialog.querySelectorAll(BOUTONS)).filter(
+      (b) => isVisible(b) && i18n.isExactly(text(b), i18n.ALREADY_INVITED_EXACT)
+    ).length;
 
   /* ------------------------------------------------------------------ */
   /* Commentaires                                                        */
@@ -501,7 +532,15 @@ FBAI.dom = (() => {
 
   /** Auteurs des commentaires d'une publication (lien de profil + nom). */
   function findCommenterLinks(article) {
-    const comments = Array.from(article.querySelectorAll('div[role="article"]')).filter(
+    // Les commentaires sont affichés SOUS la rangée d'actions : le bloc minimal
+    // de la publication ne les contient pas toujours.
+    let zone = article;
+    for (let i = 0; i < 6; i += 1) {
+      const parent = zone.parentElement;
+      if (estUneFrontiere(parent) || actionRows(parent).length > 1) break;
+      zone = parent;
+    }
+    const comments = Array.from(zone.querySelectorAll('div[role="article"]')).filter(
       (c) => c !== article
     );
     const out = [];
@@ -542,7 +581,10 @@ FBAI.dom = (() => {
     ].filter(isVisible);
 
     for (const scope of scopes) {
-      const t = text(scope).slice(0, 2000);
+      // Un avertissement est court. Au-delà, c'est un volet de notifications ou
+      // une liste de personnes, où ces mots peuvent apparaître par hasard.
+      if ((scope.textContent || '').length > 1500 || findInviteButtons(scope).length) continue;
+      const t = text(scope);
       const hit = i18n.BLOCK_PHRASES.find((p) => t.includes(p));
       if (hit) return hit;
     }
@@ -551,9 +593,11 @@ FBAI.dom = (() => {
 
   return {
     findPosts,
+    actionRows,
     hasActionRow,
-    findPostsByActionRow,
-    postKey,
+    rangeeDe,
+    postKeys,
+    isCountText,
     findReactionsButton,
     findReactionsCandidates,
     isEngagementAction,
@@ -563,11 +607,15 @@ FBAI.dom = (() => {
     findUsableDialog,
     isFilledDialog,
     looksLikePeopleList,
+    isPostDialog,
     findScroller,
     findCloseButton,
     isInviteButton,
     findInviteButtons,
     personOf,
+    isPersonalView,
+    inviteLabelChanged,
+    countDone,
     findMoreCommentsButtons,
     findCommenterLinks,
     detectBlock,

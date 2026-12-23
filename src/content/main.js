@@ -21,9 +21,9 @@
         return false;
 
       case 'FBAI_START':
-        // On répond immédiatement : la boucle peut durer plusieurs minutes.
-        sendResponse({ ok: true, started: true });
+        // On répond sans attendre la fin : la boucle peut durer plusieurs minutes.
         engine.run(message.config || {});
+        sendResponse({ ok: true, started: true, state: engine.snapshot() });
         return false;
 
       case 'FBAI_STOP':

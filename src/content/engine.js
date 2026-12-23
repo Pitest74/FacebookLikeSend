@@ -50,6 +50,8 @@ FBAI.engine = (() => {
     // repérage des boutons — mais aucun clic « Inviter » n'est émis. Sert à
     // vérifier que le parcours fonctionne sur sa propre Page sans rien envoyer.
     dryRun: false,
+    // Réservé aux tests automatiques : divise toutes les attentes.
+    diviseurTest: 1,
   };
 
   const state = {
@@ -64,6 +66,13 @@ FBAI.engine = (() => {
     error: null,
     startedAt: null,
   };
+
+  /** Refus consécutifs au-delà desquels on considère que Facebook dit non. */
+  const MAX_REFUS = 3;
+
+  /** Bilan de la session : sert à expliquer un résultat nul. */
+  const nouveauBilan = () => ({ listes: 0, dejaFaits: 0, vuesPerso: 0, refus: 0, incompletes: 0 });
+  let bilan = nouveauBilan();
 
   let config = { ...DEFAULTS };
   let invitedCache = new Set();
@@ -113,19 +122,18 @@ FBAI.engine = (() => {
       url: location.pathname,
       hauteurPage: document.documentElement.scrollHeight,
       articles: document.querySelectorAll('div[role="article"]').length,
-      articlesAvecRangeeActions: Array.from(document.querySelectorAll('div[role="article"]')).filter(
-        D.hasActionRow
-      ).length,
-      publicationsParSignature: D.findPostsByActionRow().length,
+      rangeesActions: D.actionRows().length,
       boutonsVisibles: boutons.length,
       boutonsJaime: compte(FBAI.i18n.LIKE_LABELS),
       boutonsCommenter: compte(FBAI.i18n.COMMENT_LABELS),
       boutonsPartager: compte(FBAI.i18n.SHARE_LABELS),
       // Un échantillon de libellés : si aucun ne ressemble à « J'aime »,
       // c'est que la langue de l'interface n'est pas couverte.
-      echantillonLibelles: Array.from(new Set(boutons.map((b) => U.text(b).slice(0, 24))))
+      echantillonLibelles: Array.from(
+        new Set(boutons.map((b) => (U.text(b) || b.getAttribute('aria-label') || '').slice(0, 24)))
+      )
         .filter(Boolean)
-        .slice(0, 25),
+        .slice(0, 40),
     };
   }
 
@@ -339,20 +347,31 @@ FBAI.engine = (() => {
     emit(`Invitation de ${person.name || 'un contact'}…`);
     await H.click(button);
 
-    // Le bouton doit devenir « Invité » (ou disparaître) dans les secondes qui suivent.
-    const changed = await U.waitFor(() => !button.isConnected || !D.isInviteButton(button), {
-      timeout: 5000,
-      interval: 250,
-    });
+    // Le libellé doit devenir « Invité(e) ». Un bouton grisé qui redevient
+    // cliquable est un refus : le compter comme envoyé gonflait le total.
+    const changed =
+      (await U.waitFor(() => D.inviteLabelChanged(button), { timeout: 5000, interval: 250 })) ||
+      !D.isInviteButton(button);
 
     if (!changed) {
       button.dataset.fbaiSkip = '1';
       state.failed += 1;
-      emit(`Invitation non confirmée pour ${person.name || 'ce contact'} — ignoré.`);
+      bilan.refus += 1;
+      journal(`Invitation non confirmée par Facebook (${bilan.refus} d’affilée).`, {
+        bouton: decrireElement(button),
+      });
+      if (config.stopOnBlock && bilan.refus >= MAX_REFUS) {
+        // Facebook refuse souvent sans message : le bouton ne change plus.
+        // Insister est ce qui transforme une limite passagère en blocage.
+        state.error = `Facebook n’accepte plus les invitations (${bilan.refus} refus d’affilée). Attends demain avant de relancer.`;
+        stop(state.error);
+      }
       return 'failed';
     }
 
-    if (button.isConnected) button.dataset.fbaiDone = '1';
+    // Pas de marque si Facebook a déjà changé le libellé : le nœud peut être
+    // réutilisé pour une autre personne.
+    bilan.refus = 0;
     state.invites += 1;
 
     if (person.id) {
@@ -366,6 +385,14 @@ FBAI.engine = (() => {
   }
 
   /**
+   * Un onglet masqué n'émet pas d'évènement « scroll » : Facebook ne saurait
+   * pas qu'il faut charger la suite. On le lui signale.
+   */
+  function signalerDefilement(cible) {
+    if (document.hidden) cible.dispatchEvent(new Event('scroll', { bubbles: cible === document }));
+  }
+
+  /**
    * Parcourt la liste : clique tous les boutons disponibles, fait défiler pour
    * charger la suite, s'arrête quand plus rien n'apparaît.
    *
@@ -373,8 +400,9 @@ FBAI.engine = (() => {
    * cas le plus fréquent : on sort alors immédiatement au lieu de scroller dans
    * le vide.
    */
-  async function inviteEveryoneIn(dialog) {
-    const scroller = D.findScroller(dialog);
+  async function inviteEveryoneIn(courante) {
+    let dialog = courante();
+    let scroller = D.findScroller(dialog);
     // Recalculé à chaque tour : une liste trop courte pour défiler au départ
     // peut le devenir une fois de nouvelles lignes chargées.
     const peutDefiler = () => scroller.scrollHeight > scroller.clientHeight + 40;
@@ -383,6 +411,11 @@ FBAI.engine = (() => {
     while (!state.stopRequested && idleRounds < (peutDefiler() ? 4 : 1) && !quotaReached()) {
       if (!(await checkpoint())) return;
       if (guardBlock()) return;
+
+      // Facebook remplace parfois la fenêtre en cours de route.
+      dialog = courante();
+      if (!dialog) return;
+      if (!scroller.isConnected || !dialog.contains(scroller)) scroller = D.findScroller(dialog);
 
       const buttons = D.findInviteButtons(dialog);
 
@@ -393,10 +426,14 @@ FBAI.engine = (() => {
         }
         const before = scroller.scrollTop;
         await H.scrollBy(scroller, scroller.clientHeight * 0.8);
+        signalerDefilement(scroller);
         emit(`Chargement de la suite de la liste… (${idleRounds + 1}/4)`);
         await U.sleep(U.randInt(900, 1800));
-        const grew = D.findInviteButtons(dialog).length > 0 || scroller.scrollTop > before;
+        // Un pixel d'écart n'est pas un progrès : le défilement fractionnaire
+        // faisait tourner cette boucle sans fin en bas de liste.
+        const grew = D.findInviteButtons(dialog).length > 0 || scroller.scrollTop > before + 5;
         idleRounds = grew ? 0 : idleRounds + 1;
+        if (idleRounds >= 4 && document.hidden) bilan.incompletes += 1;
         continue;
       }
 
@@ -420,11 +457,13 @@ FBAI.engine = (() => {
    * Deux mesures identiques consécutives suffisent ; une borne évite de rester
    * bloqué sur une liste qui se recharge en continu.
    */
-  async function attendreContenuStable(dialog, maxMs = 6000) {
-    const mesurer = () =>
-      dialog.isConnected
+  async function attendreContenuStable(courante, maxMs = 6000) {
+    const mesurer = () => {
+      const dialog = courante();
+      return dialog
         ? `${dialog.querySelectorAll('[role="button"], button, a, [role="link"]').length}|${U.text(dialog).length}`
         : 'detache';
+    };
 
     let precedent = null;
     let stables = 0;
@@ -447,16 +486,20 @@ FBAI.engine = (() => {
   async function closeDialog(dialog) {
     if (!dialog || !dialog.isConnected) return;
     const close = D.findCloseButton(dialog);
-    if (close) await H.click(close);
-    else {
-      document.body.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })
+    const echap = () =>
+      (document.activeElement || document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
       );
+    const fermee = () =>
+      U.waitFor(() => !dialog.isConnected || !U.isVisible(dialog), { timeout: 4000, interval: 200 });
+
+    if (close) await H.click(close);
+    else echap();
+    if (!(await fermee())) {
+      echap();
+      // Une fenêtre restée ouverte masque tout ce qui suit : à consigner.
+      if (!(await fermee())) journal('La fenêtre ne s’est pas refermée.', decrireDialog(dialog));
     }
-    await U.waitFor(() => !dialog.isConnected || !U.isVisible(dialog), {
-      timeout: 4000,
-      interval: 200,
-    });
     await U.sleep(U.randInt(500, 1200));
   }
 
@@ -472,35 +515,41 @@ FBAI.engine = (() => {
    * n'ouvre aucune fenêtre, on passe au suivant au lieu d'abandonner la
    * publication — c'est ce qui produisait « rien ne se passe ».
    */
-  async function processReactions(article) {
-    const candidats = D.findReactionsCandidates(article);
-    if (!candidats.length) {
-      journal('Aucun compteur de réactions sur cette publication — suivante.', {
-        publication: decrireElement(article),
-        rangeeActions: D.hasActionRow(article),
-        cliquablesExamines: Array.from(
-          article.querySelectorAll('[role="button"], button, [tabindex="0"]')
-        )
-          .filter(U.isVisible)
-          .slice(0, 10)
-          .map(decrireElement),
-        page: etatDeLaPage(),
-      });
-      // Une publication sans aucune réaction n'est PAS un échec : il n'y a
-      // simplement personne à inviter. Ne compter ici gonflerait le compteur
-      // d'échecs et laisserait croire à un dysfonctionnement.
-      return false;
-    }
-
+  async function processReactions(article, cles) {
     // On « lit » la publication avant d'agir : personne n'ouvre la liste des
     // réactions dans la milliseconde qui suit l'arrivée du post à l'écran.
-    article.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    article.scrollIntoView({ block: 'center', behavior: document.hidden ? 'instant' : 'smooth' });
     await U.sleep(U.randInt(1200, 3200));
     await H.idleMove();
 
-    for (let i = 0; i < Math.min(candidats.length, 3); i += 1) {
+    // Facebook reconstruit souvent la publication quand elle arrive à l'écran.
+    const vivante = () =>
+      article.isConnected
+        ? article
+        : D.findPosts().find((p) => D.postKeys(p).some((c) => cles.includes(c)));
+
+    const candidats = vivante() ? D.findReactionsCandidates(vivante()) : [];
+    if (!candidats.length) {
+      // Une publication sans aucune réaction n'est PAS un échec : il n'y a
+      // simplement personne à inviter.
+      journal('Aucun compteur de réactions sur cette publication — suivante.', {
+        publication: decrireElement(article),
+        cliquablesExamines: Array.from(
+          article.querySelectorAll('[role="button"], [role="toolbar"], button, [tabindex="0"]')
+        )
+          .filter(U.isVisible)
+          .slice(0, 15)
+          .map(decrireElement),
+        page: etatDeLaPage(),
+      });
+      return false;
+    }
+
+    const essais = Math.min(candidats.length, 4);
+    for (let i = 0; i < essais; i += 1) {
+      if (!(await checkpoint())) return false;
       const bouton = candidats[i];
-      if (state.stopRequested) return false;
+      if (!bouton.isConnected) continue;
 
       // Ceinture et bretelles : jamais un bouton d'action, jamais un lien.
       if (D.isEngagementAction(bouton) || bouton.closest('a[href]')) continue;
@@ -513,63 +562,77 @@ FBAI.engine = (() => {
       const clic = await H.click(bouton);
 
       // On attend une fenêtre REMPLIE, pas seulement présente : l'écran de
-      // chargement de Facebook apparaît d'abord, et le saisir revient à
-      // travailler sur une coquille vide.
-      const dialog = await U.waitFor(() => D.findUsableDialog(avant), {
+      // chargement de Facebook apparaît d'abord.
+      let dialog = await U.waitFor(() => D.findUsableDialog(avant), {
         timeout: 9000,
         interval: 300,
       });
+      /** La fenêtre en cours, même si Facebook en a remplacé le nœud. */
+      const courante = () => {
+        if (!dialog || !dialog.isConnected) dialog = D.findUsableDialog(avant);
+        return dialog;
+      };
 
       if (!dialog) {
         const quoi = U.text(bouton).slice(0, 20) || bouton.getAttribute('aria-label') || '?';
-        const essais = Math.min(candidats.length, 3);
-        // Si un autre élément occupait ces pixels, le dire : c'est un calque de
-        // Facebook (ou une fenêtre restée ouverte) qui masque la cible, et non
-        // un problème de repérage.
         journal(
           clic && clic.recouvert
             ? `Cible masquée par un calque (essai ${i + 1}/${essais} — « ${quoi} »).`
             : `Le compteur n’a rien ouvert (essai ${i + 1}/${essais} — « ${quoi} »).`,
           { candidat: decrireElement(bouton) }
         );
+        // Une fenêtre arrivée vide et restée vide bloquerait la suite.
+        const vide = D.findNewDialog(avant);
+        if (vide) await closeDialog(vide);
         continue;
       }
 
       // Le contenu arrive parfois par vagues : on attend qu'il se stabilise
       // avant de décider qu'il n'y a personne à inviter.
-      await attendreContenuStable(dialog);
+      await attendreContenuStable(courante);
+      if (!courante()) continue;
 
-      // On NE rejette PLUS la fenêtre ici. Le contrôle « est-ce une liste de
-      // personnes » a rejeté de vraies listes de réactions dont les noms ne
-      // sont pas des <a href> — c'est le cas d'une partie des Pages. Parcourir
-      // une fenêtre pour rien ne coûte que quelques secondes ; rater une liste
-      // valide coûte toutes les invitations de la publication.
-      const reconnue = D.looksLikePeopleList(dialog);
-      if (!reconnue) {
-        journal(
-          'Fenêtre au balisage inhabituel — je la parcours quand même.',
-          decrireDialog(dialog)
-        );
-      } else {
-        emit('Liste des réactions ouverte.');
+      if (D.isPostDialog(dialog)) {
+        journal(`Mauvaise fenêtre ouverte (essai ${i + 1}/${essais}) — je la referme.`, {
+          candidat: decrireElement(bouton),
+          fenetre: decrireDialog(dialog),
+        });
+        await closeDialog(dialog);
+        continue;
       }
 
+      bilan.listes += 1;
+      emit('Liste des réactions ouverte.');
+      const vuePerso = D.isPersonalView(dialog);
       const avantInvites = state.invites;
-      await inviteEveryoneIn(dialog);
+      await inviteEveryoneIn(courante);
 
-      if (state.invites === avantInvites) {
-        journal(
-          'Aucune personne à inviter dans cette fenêtre — toutes suivent déjà la Page, ou aucun bouton n’a été reconnu.',
-          decrireDialog(dialog)
-        );
+      const faits = courante() ? D.countDone(dialog) : 0;
+      bilan.dejaFaits += faits;
+      if (vuePerso && state.invites === avantInvites) bilan.vuesPerso += 1;
+      journal(
+        state.invites > avantInvites
+          ? `Publication ${state.posts} : ${state.invites - avantInvites} invitation(s)${config.dryRun ? ' prévue(s)' : ''}.`
+          : vuePerso
+            ? 'Facebook affiche « Ajouter » au lieu de « Inviter » : tu navigues avec ton profil personnel.'
+            : `Personne à inviter ici (${faits} déjà invité(s) ou abonné(s)).`,
+        state.invites > avantInvites || !courante() ? null : decrireDialog(dialog)
+      );
+
+      if (courante()) await closeDialog(dialog);
+
+      // Deux listes de suite sans le moindre « Inviter » ni « Suivi(e) » : ce
+      // n'est pas la Page qui agit. Continuer ne ferait que défiler pour rien.
+      if (bilan.vuesPerso >= 2 && bilan.vuesPerso === bilan.listes) {
+        state.error = MESSAGE_PROFIL_PERSO;
+        stop(state.error);
       }
-
-      await closeDialog(dialog);
       return true;
     }
 
     journal('Impossible d’ouvrir la liste des réactions — publication suivante.', {
-      candidats: candidats.slice(0, 3).map(decrireElement),
+      candidats: candidats.slice(0, essais).map(decrireElement),
+      page: etatDeLaPage(),
     });
     state.failed += 1;
     return false;
@@ -638,6 +701,24 @@ FBAI.engine = (() => {
    * Sans cela, une navigation en cours de session laisserait la boucle
    * s'exécuter sur un DOM qui n'existe plus.
    */
+  const MESSAGE_PROFIL_PERSO =
+    'Facebook ne propose pas « Inviter » : tu navigues avec ton profil personnel. Clique sur ta photo en haut à droite, bascule sur ta Page, ouvre-la, puis relance.';
+
+  /**
+   * Pages sur lesquelles l'extension refuse de démarrer. Sur l'accueil, elle
+   * ouvrirait les réactions de publications qui ne t'appartiennent pas.
+   */
+  function pageRefusee() {
+    const segment = location.pathname.split('/').filter(Boolean)[0] || '';
+    if (segment === '' || segment === 'home.php') {
+      return 'Tu es sur l’accueil Facebook, pas sur ta Page. Ouvre ta Page (celle qui montre TES publications), puis relance.';
+    }
+    if (['groups', 'watch', 'marketplace', 'messages', 'notifications', 'friends', 'events', 'gaming'].includes(segment)) {
+      return 'Cette page Facebook n’est pas ta Page. Ouvre ta Page, puis relance.';
+    }
+    return null;
+  }
+
   let sortieArmee = false;
   function armerSortieDePage() {
     if (sortieArmee) return;
@@ -651,19 +732,45 @@ FBAI.engine = (() => {
     );
   }
 
-  /** Fait défiler le fil pour charger des publications plus anciennes. */
-  async function loadMorePosts(knownCount) {
-    const before = document.documentElement.scrollHeight;
-    emit('Chargement de publications plus anciennes…');
+  /**
+   * Descend d'un écran pour trouver d'autres publications.
+   * Renvoie true tant qu'il reste du chemin : page plus haute qu'avant, ou bas
+   * de page pas encore atteint.
+   */
+  async function loadMorePosts() {
+    const hauteur = () => document.documentElement.scrollHeight;
+    const before = hauteur();
+    const depart = window.scrollY;
+    emit('Recherche de la publication suivante…');
     await H.scrollBy(window, window.innerHeight * 0.9);
+    signalerDefilement(document);
     await U.sleep(U.randInt(1500, 2800));
-    return document.documentElement.scrollHeight > before || D.findPosts().length > knownCount;
+    return hauteur() > before || window.scrollY > depart + 5;
   }
 
-  async function run(userConfig = {}) {
-    if (state.running) return snapshot();
+  let enCours = null;
 
+  /**
+   * Une seule boucle à la fois. Relancer juste après avoir fermé le panneau
+   * réveillait l'ancienne boucle : deux moteurs cliquaient en parallèle.
+   */
+  async function run(userConfig = {}) {
+    if (enCours) {
+      if (!state.stopRequested) return snapshot();
+      await enCours;
+    }
+    enCours = executer(userConfig);
+    try {
+      return await enCours;
+    } finally {
+      enCours = null;
+    }
+  }
+
+  async function executer(userConfig) {
     config = { ...DEFAULTS, ...userConfig };
+    U.reglerDiviseur(config.diviseurTest);
+    bilan = nouveauBilan();
     Object.assign(state, {
       running: true,
       paused: false,
@@ -693,6 +800,7 @@ FBAI.engine = (() => {
       {
         config,
         fenetre: `${window.innerWidth}x${window.innerHeight}`,
+        version: chrome.runtime.getManifest?.().version,
         langue: document.documentElement.lang,
         arrierePlan: config.continuerEnArrierePlan
           ? { actif: true, sonAutorise: FBAI.keepalive.sonActif() }
@@ -701,6 +809,12 @@ FBAI.engine = (() => {
     );
 
     try {
+      const refus = pageRefusee();
+      if (refus) {
+        state.error = refus;
+        return finish();
+      }
+
       invitedCache = config.skipAlreadyInvited ? await store.getInvited() : new Set();
 
       const usage = await store.getUsage();
@@ -709,7 +823,7 @@ FBAI.engine = (() => {
         emit(state.error);
         return finish();
       }
-      if (config.dailyCap > 0) {
+      if (!config.dryRun && config.dailyCap > 0) {
         config.maxInvites = Math.min(config.maxInvites, config.dailyCap - usage.lastDay);
       }
       emit(
@@ -727,7 +841,8 @@ FBAI.engine = (() => {
         interval: 600,
       });
       if (!pret) {
-        journal('Aucune publication trouvée sur cette page.', etatDeLaPage());
+        state.error = 'Aucune publication trouvée sur cette page.';
+        journal(state.error, etatDeLaPage());
         return finish();
       }
       await U.sleep(U.randInt(900, 1800));
@@ -743,29 +858,41 @@ FBAI.engine = (() => {
         // Publications dans l'ordre du fil : on prend toujours la première non
         // traitée, donc la plus récente restante. Chaque publication est menée
         // à son terme avant de passer à la suivante.
-        const posts = D.findPosts();
-        const next = posts.find((p) => !processed.has(D.postKey(p)));
+        const posts = D.findPosts().map((el) => ({ el, cles: D.postKeys(el) }));
+        const next = posts.find((p) => p.cles.length && !p.cles.some((c) => processed.has(c)));
 
         if (!next) {
-          const grew = await loadMorePosts(posts.length);
-          barrenScrolls = grew ? 0 : barrenScrolls + 1;
-          if (barrenScrolls >= 2) {
-            journal('Plus aucune publication à charger.', { traitees: state.posts });
+          // Facebook met parfois plusieurs secondes à livrer la suite : on
+          // n'abandonne qu'après plusieurs tentatives en bas de page.
+          barrenScrolls = (await loadMorePosts()) ? 0 : barrenScrolls + 1;
+          if (barrenScrolls >= 5 && document.hidden) {
+            // Facebook ne charge la suite que si l'onglet est affiché. Conclure
+            // « plus rien » serait faux : on attend un passage sur l'onglet.
+            journal('Tout ce qui est chargé est traité. Reviens un instant sur l’onglet Facebook pour qu’il charge la suite.');
+            while (document.hidden && !state.stopRequested) await U.sleep(1000);
+            barrenScrolls = 0;
+            continue;
+          }
+          if (barrenScrolls >= 5) {
+            journal('Plus aucune publication à charger.', {
+              traitees: state.posts,
+              ongletMasque: document.hidden,
+            });
             break;
           }
           continue;
         }
 
         barrenScrolls = 0;
-        processed.add(D.postKey(next));
+        next.cles.forEach((c) => processed.add(c));
         state.posts += 1;
         emit(`Publication ${state.posts} — ouverture des réactions…`);
 
-        await processReactions(next);
+        await processReactions(next.el, next.cles);
         if (state.stopRequested) break;
 
         if (config.includeCommenters) {
-          await processCommenters(next);
+          if (next.el.isConnected) await processCommenters(next.el);
           if (state.stopRequested) break;
         }
 
@@ -774,7 +901,7 @@ FBAI.engine = (() => {
       }
     } catch (err) {
       state.error = err && err.message ? err.message : String(err);
-      emit(`Erreur : ${state.error}`);
+      journal(`Erreur : ${state.error}`, { pile: String(err?.stack || '').slice(0, 600) });
     }
 
     return finish();
@@ -794,6 +921,23 @@ FBAI.engine = (() => {
           delete el.dataset.fbaiDone;
           delete el.dataset.fbaiSkip;
         });
+    }
+
+    // Un « 0 » sans explication ne dit pas quoi faire.
+    if (!state.error && state.invites === 0 && state.posts > 0) {
+      if (bilan.listes === 0) {
+        state.error = 'Aucune liste de réactions n’a pu être ouverte. Envoie le journal (.txt).';
+      } else if (bilan.vuesPerso === bilan.listes) {
+        state.error = MESSAGE_PROFIL_PERSO;
+      } else {
+        journal(`Bilan : ${bilan.dejaFaits} personne(s) déjà invitée(s) ou abonnée(s), aucune nouvelle.`);
+      }
+    }
+
+    if (bilan.incompletes > 0) {
+      journal(
+        `${bilan.incompletes} longue(s) liste(s) parcourue(s) onglet masqué : Facebook n’en charge pas toujours la fin. Relance en laissant l’onglet affiché pour les compléter.`
+      );
     }
 
     const summary = state.error

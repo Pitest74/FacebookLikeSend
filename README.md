@@ -179,11 +179,16 @@ pause. Il faut alors contourner un second obstacle : Chrome ralentit les
 minuteurs des onglets cachés — d'abord un déclenchement par seconde, puis un par
 minute au bout de cinq minutes. Une attente de 4 s deviendrait 60 s.
 
-L'extension délègue donc toutes ses attentes à un **Web Worker**, dont les
-minuteurs échappent à ce ralentissement, et tente en complément de faire jouer à
-l'onglet un son strictement inaudible — un onglet qui joue de l'audio est
-entièrement exempté. Le navigateur exige un geste dans la page pour autoriser le
-son : il démarre au premier clic que tu fais sur Facebook, sinon le Worker suffit.
+L'extension fait donc tenir ses attentes par son **service worker**, qui n'est pas
+soumis à ce ralentissement. (Jusqu'à la 1.8.0 elle utilisait un Web Worker créé
+depuis la page : Chrome le refusait, et le mode arrière-plan ne fonctionnait pas.)
+Un son strictement inaudible complète le dispositif ; il démarre au premier clic
+que tu fais sur Facebook.
+
+Une limite vient de Facebook : il peut ne pas charger la suite du fil, ni la fin
+d'une très longue liste, tant que l'onglet n'est pas affiché. L'extension traite
+alors tout ce qui est chargé, puis affiche « Reviens un instant sur l'onglet
+Facebook » et reprend seule dès ton retour.
 
 Le panneau affiche alors le badge `FOND`. Le journal note si le son a été
 autorisé.
@@ -250,8 +255,9 @@ src/content/
   main.js                  Point d'entrée, messagerie
 tests/dom.test.js          Tests jsdom du repérage DOM
 tests/quota.test.js        Tests des plafonds glissants et du rythme
-tests/e2e.test.js          Test de bout en bout dans un vrai Chromium
-tests/fixtures/            Réplique du DOM d'une Page Facebook
+tests/extension.test.js    La vraie extension, de bout en bout, dans Chromium
+tests/arriere-plan.test.js La vraie extension, onglet réellement masqué
+tests/fixtures/            Répliques du DOM d'une Page Facebook
 ```
 
 ### L'écran de chargement de Facebook
@@ -269,15 +275,30 @@ n'y a personne à inviter.
 
 ### Comment une publication est reconnue
 
-Pas par `role="article"` : selon la version de la Page, Facebook ne l'utilise
-pas pour ses publications, et s'y fier seul faisait conclure « aucune
-publication » sur un fil pourtant rempli.
+Pas par `role="article"` : sur la Page réelle, les publications ne le portent pas,
+alors que les **commentaires** le portent.
 
-Le repérage part de la **signature structurelle** d'une publication : un bloc
-qui contient à la fois un bouton « J'aime » et un bouton « Commenter ». Depuis
-ce bloc, on remonte jusqu'à englober le compteur de réactions. Les deux
-sources — `role="article"` et signature — sont fusionnées, car une même page
-peut mélanger les deux formes.
+Le repérage part du bouton « Commenter », unique par publication, accompagné d'un
+bouton « J'aime » — en toutes lettres ou réduits à des icônes. Depuis cette rangée,
+on remonte jusqu'au plus petit bloc contenant aussi le compteur de réactions, sans
+jamais déborder sur la publication voisine. Tout ce qui est dans un commentaire
+est ignoré.
+
+### Ce qui ouvre la liste des réactions
+
+L'élément étiqueté « Voir qui a réagi » est une simple barre (`role="toolbar"`) qui
+n'ouvre rien. C'est le **nombre** placé à côté qui ouvre la liste complète : il est
+essayé en premier.
+
+### Où l'extension refuse de travailler
+
+- Sur l'accueil Facebook, les groupes, Watch… : les publications n'y sont pas les
+  tiennes.
+- Avec un profil personnel : Facebook y affiche « Ajouter » (en ami) au lieu de
+  « Inviter ». L'extension s'arrête après deux listes et explique comment basculer
+  sur la Page.
+- Après trois invitations refusées d'affilée : Facebook ne prévient pas toujours
+  quand il limite les envois.
 
 ### Si Facebook change son interface
 
@@ -296,7 +317,7 @@ les accents ferait recliquer les invitations déjà envoyées.
 ```bash
 npm install
 npm test        # jsdom : repérage DOM, plafonds, rythme
-npm run e2e     # Chromium réel : parcours complet
+npm run e2e     # vraie extension dans Chromium, puis onglet masqué
 ```
 
 ### Aucune position codée en dur
@@ -307,20 +328,19 @@ l'exécution** avec `getBoundingClientRect` ; le point de clic est tiré au hasa
 à l'intérieur du rectangle réellement mesuré. Une largeur de fenêtre, un zoom
 ou une police différents ne changent donc rien.
 
-La seule heuristique dimensionnelle est le seuil de 28 px qui distingue une
-icône de réaction d'une image de contenu (`dom.js`, `hasSmallIcon`), et elle ne
-sert qu'à départager des candidats déjà retenus sur d'autres critères.
-
 ### Pourquoi un test en navigateur réel
 
 jsdom ne calcule ni géométrie ni superposition. Il ne peut donc pas voir qu'un
 clic part sur les mauvaises coordonnées, qu'un panneau recouvre sa cible, ou
-qu'un défilement animé fausse un rectangle. `tests/e2e.test.js` charge le vrai
-code des content scripts dans un Chromium réel, sur une réplique du DOM d'une
-Page Facebook reconstituée à partir de captures : compteur de réactions avec et
-sans `aria-label`, fenêtre avec boutons « Inviter » et « Suivi(e) », liste
-chargée progressivement au défilement, volet de notifications en `role="dialog"`,
-et un bouton « J'aime » dont l'`aria-label` contient « Réagir ».
+qu'un défilement animé fausse un rectangle.
+
+`tests/extension.test.js` charge le dossier du projet comme une vraie extension —
+manifest, service worker, popup — et remplace www.facebook.com par une réplique
+construite à partir des journaux et des captures. `tests/arriere-plan.test.js` fait
+de même avec un onglet réellement masqué.
+
+Ces répliques imitent Facebook, elles ne sont pas Facebook : seul un test à blanc
+sur la vraie Page confirme que tout y est reconnu.
 
 La réplique couvre aussi la variante où Facebook rend les pictogrammes **en
 texte** dans le même nœud que le nombre (« 👍❤️ 88 ») plutôt qu'en images : le
@@ -333,7 +353,7 @@ fragment servant à repérer le compteur de réactions. L'extension cliquait don
 moindre fenêtre. Le test l'a détecté immédiatement ; aucun test jsdom ne
 l'aurait pu.
 
-50 tests. Ils vérifient sur du vrai DOM que « Inviter » et « Invite » sont cliqués,
+Les tests jsdom vérifient sur du vrai DOM que « Inviter » et « Invite » sont cliqués,
 que « Invité », « Invited », « Invitation envoyée », « Suivi(e) » et « Aime déjà » ne le sont
 jamais, que les commentaires imbriqués ne sont pas pris pour des publications, et
 que la détection de blocage ne produit pas de faux positif.

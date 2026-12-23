@@ -1,68 +1,40 @@
 /**
  * Maintien en éveil quand l'onglet passe en arrière-plan.
  *
- * Deux obstacles distincts empêchent une extension de travailler dans un
- * onglet masqué, et il faut traiter les deux :
+ * Chrome ralentit les minuteurs d'un onglet caché : un déclenchement par
+ * seconde, puis un par minute après cinq minutes. Une attente de 4 s
+ * deviendrait 60 s.
  *
- *  1. Le moteur s'arrête lui-même — c'est un choix de prudence, désactivable
- *     par le réglage « continuer en arrière-plan ».
- *  2. Chrome ralentit les minuteurs de l'onglet caché : un déclenchement par
- *     seconde, puis un par minute après cinq minutes. Une attente de 4 s
- *     deviendrait 60 s. Ce module y répond de deux façons.
+ * L'horloge est donc tenue par le service worker de l'extension, qui n'est pas
+ * soumis à ce ralentissement et répond quand le délai est écoulé. (Un Web
+ * Worker créé depuis la page ne convient pas : Chrome refuse d'en charger un
+ * dont le script appartient à l'extension — SecurityError.)
  *
- * L'horloge passe par un Web Worker, dont les minuteurs échappent au
- * ralentissement agressif. En complément, un son inaudible fait considérer
- * l'onglet comme « en train de jouer de l'audio », ce qui l'exempte
- * entièrement du ralentissement — mais le navigateur exige un geste de
- * l'utilisateur dans la page pour démarrer le son, ce qu'on ne peut pas
- * fabriquer. Le son est donc un bonus, le worker la garantie.
+ * En complément, un son inaudible fait considérer l'onglet comme « en train de
+ * jouer de l'audio ». Le navigateur exige un geste de l'utilisateur dans la
+ * page pour le démarrer : c'est un bonus, le service worker est la garantie.
  */
 window.FBAI = window.FBAI || {};
 
 FBAI.keepalive = (() => {
-  let worker = null;
   let audio = null;
   let actif = false;
-  let prochainId = 1;
-  const enAttente = new Map();
 
-  /* ------------------------------------------------------------------ */
-  /* Horloge par Web Worker                                              */
-  /* ------------------------------------------------------------------ */
+  /** Au-delà, Chrome peut endormir le service worker : on découpe l'attente. */
+  const TRANCHE_MS = 20000;
 
-  function demarrerWorker() {
-    if (worker) return true;
-    try {
-      worker = new Worker(chrome.runtime.getURL('src/content/tick-worker.js'));
-      worker.addEventListener('message', (e) => {
-        const resoudre = enAttente.get(e.data?.id);
-        if (resoudre) {
-          enAttente.delete(e.data.id);
-          resoudre();
-        }
-      });
-      // new Worker() n'échoue PAS de façon synchrone quand le fichier est
-      // introuvable ou refusé : l'erreur arrive plus tard. Sans ce
-      // gestionnaire, `worker` resterait défini, les attentes ne seraient
-      // jamais résolues, et le moteur gèlerait entièrement.
-      worker.addEventListener('error', () => arreterWorker());
-      return true;
-    } catch (_) {
-      // Worker indisponible (politique de sécurité de la page) : on retombe
-      // sur setTimeout, plus lent en arrière-plan mais fonctionnel.
-      worker = null;
-      return false;
-    }
-  }
-
-  function arreterWorker() {
-    if (!worker) return;
-    worker.terminate();
-    worker = null;
-    // Les attentes en cours ne doivent pas rester suspendues indéfiniment.
-    enAttente.forEach((resoudre) => resoudre());
-    enAttente.clear();
-  }
+  /** Attente tenue par le service worker ; ne se résout pas s'il ne répond pas. */
+  const horlogeExterne = (ms) =>
+    new Promise((resoudre) => {
+      try {
+        chrome.runtime.sendMessage({ type: 'FBAI_SLEEP', ms }).then(
+          (r) => r?.ok && resoudre('service-worker'),
+          () => {}
+        );
+      } catch (_) {
+        /* extension rechargée : la minuterie locale prendra le relais */
+      }
+    });
 
   /* ------------------------------------------------------------------ */
   /* Son inaudible                                                       */
@@ -118,41 +90,30 @@ FBAI.keepalive = (() => {
   function activer() {
     if (actif) return;
     actif = true;
-    demarrerWorker();
     demarrerSon();
   }
 
   function desactiver() {
     if (!actif) return;
     actif = false;
-    arreterWorker();
     arreterSon();
   }
 
   /**
-   * Attente déléguée au worker quand le maintien est actif.
-   * Utilisée par FBAI.utils.sleep, donc par tout le reste du moteur.
+   * Attente insensible au ralentissement. La première horloge qui sonne gagne :
+   * la minuterie locale au premier plan, le service worker en arrière-plan.
+   * Une panne de l'un ne peut donc jamais geler le moteur.
    */
-  function dormir(ms) {
-    if (!actif || !worker) return new Promise((r) => setTimeout(r, ms));
-
-    return new Promise((resoudre) => {
-      const id = prochainId++;
-      let fini = false;
-      const terminer = () => {
-        if (fini) return;
-        fini = true;
-        enAttente.delete(id);
-        resoudre();
-      };
-
-      enAttente.set(id, terminer);
-      // Filet de sécurité : quelle que soit la raison pour laquelle le worker
-      // ne répondrait pas, une attente ne doit jamais geler le moteur. Mieux
-      // vaut avancer un peu tard que rester bloqué.
-      setTimeout(terminer, ms + 2000);
-      worker.postMessage({ id, ms });
-    });
+  async function dormir(ms) {
+    let gagnant = 'local';
+    for (let reste = ms; reste > 0 || reste === ms; reste -= TRANCHE_MS) {
+      const tranche = Math.max(0, Math.min(reste, TRANCHE_MS));
+      gagnant = await Promise.race([
+        horlogeExterne(tranche),
+        new Promise((r) => setTimeout(() => r('local'), tranche)),
+      ]);
+    }
+    return gagnant;
   }
 
   /** Le son a-t-il réellement démarré ? Sert à informer, pas à décider. */

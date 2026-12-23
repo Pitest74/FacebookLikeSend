@@ -128,7 +128,6 @@ async function send(type, extra = {}) {
       return null;
     }
     if (res.response?.state) render(res.response.state);
-    else if (res.lastStatus) render(res.lastStatus);
     return res;
   } catch (err) {
     showError(err.message);
@@ -223,6 +222,7 @@ chrome.runtime.onMessage.addListener((message) => {
 
 (async () => {
   await loadSettings();
-  const res = await chrome.runtime.sendMessage({ type: 'POPUP_LAST_STATUS' }).catch(() => null);
-  if (res?.lastStatus) render(res.lastStatus);
+  // On interroge la page elle-même : un état mémorisé peut dater d'avant un
+  // rechargement, et laisser « Lancer » grisé alors que rien ne tourne.
+  await send('POPUP_STATE');
 })();
