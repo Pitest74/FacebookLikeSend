@@ -76,6 +76,8 @@ FBAI.engine = (() => {
 
   let config = { ...DEFAULTS };
   let invitedCache = new Set();
+  /** Publications dont les statistiques ont déjà été ouvertes dans la session. */
+  let statistiquesVues = new Set();
   const listeners = [];
 
   /* ------------------------------------------------------------------ */
@@ -528,6 +530,8 @@ FBAI.engine = (() => {
         ? article
         : D.findPosts().find((p) => D.postKeys(p).some((c) => cles.includes(c)));
 
+    if (vivante() && D.isCompactPost(vivante())) return passerParLesStatistiques(vivante());
+
     const candidats = vivante() ? D.findReactionsCandidates(vivante()) : [];
     if (!candidats.length) {
       // Une publication sans aucune réaction n'est PAS un échec : il n'y a
@@ -544,7 +548,91 @@ FBAI.engine = (() => {
       });
       return false;
     }
+    return traiterCandidats(candidats);
+  }
 
+  /**
+   * Mise en page compacte : le nombre de réactions est dans le bouton « J'aime »,
+   * qu'on ne clique jamais. La liste s'atteint par les statistiques de la
+   * publication (« 1 572 vues »), puis on revient au fil.
+   */
+  async function passerParLesStatistiques(post) {
+    if (!D.compactHasReactions(post)) {
+      journal('Aucune réaction sur cette publication — suivante.');
+      return false;
+    }
+    const vues = D.findInsightsButton(post);
+    if (!vues) {
+      journal('Pas de compteur de vues : la liste des réactions est inaccessible — suivante.', {
+        publication: decrireElement(post),
+      });
+      state.failed += 1;
+      return false;
+    }
+    if (!(await checkpoint())) return false;
+
+    const fil = location.href;
+    const hauteur = window.scrollY;
+    emit(`Publication ${state.posts} — ouverture des statistiques…`);
+    await H.click(vues);
+    const parti = await U.waitFor(() => location.href !== fil, { timeout: 10000, interval: 250 });
+    if (!parti) {
+      journal('Le compteur de vues n’a rien ouvert — suivante.', { vues: decrireElement(vues) });
+      state.failed += 1;
+      return false;
+    }
+
+    try {
+      const pretes = await U.waitFor(
+        () => /\/insights/.test(location.pathname) && D.findInsightsReactions().length > 0,
+        { timeout: 15000, interval: 400 }
+      );
+      if (!pretes) {
+        journal('Liste des réactions absente des statistiques — suivante.', etatDeLaPage());
+        state.failed += 1;
+        return false;
+      }
+      const id = new URLSearchParams(location.search).get('content_id');
+      if (id && statistiquesVues.has(id)) {
+        state.posts -= 1; // déjà traitée : elle ne compte pas deux fois
+        return false;
+      }
+      if (id) statistiquesVues.add(id);
+      await U.sleep(U.randInt(900, 1800));
+      return await traiterCandidats(D.findInsightsReactions());
+    } finally {
+      await revenirAuFil(fil, hauteur);
+    }
+  }
+
+  /**
+   * Retour au fil, puis à la hauteur où l'on était : Facebook le réaffiche
+   * depuis le haut et recharge les publications au fur et à mesure.
+   */
+  async function revenirAuFil(fil, hauteur) {
+    for (let i = 0; i < 2 && location.href !== fil; i += 1) {
+      history.back();
+      await U.waitFor(() => location.href === fil, { timeout: 8000, interval: 250 });
+    }
+    if (location.href !== fil) {
+      state.error = 'Impossible de revenir sur ta Page. Ouvre-la à nouveau, puis relance.';
+      stop(state.error);
+      return;
+    }
+    emit('Retour au fil…');
+    await U.sleep(U.randInt(1200, 2200));
+    let bloque = 0;
+    while (!state.stopRequested && bloque < 6 && window.scrollY < hauteur - window.innerHeight) {
+      const avant = window.scrollY;
+      await H.scrollBy(window, Math.min(window.innerHeight * 1.5, hauteur - avant));
+      signalerDefilement(document);
+      bloque = window.scrollY > avant + 5 ? 0 : bloque + 1;
+      if (bloque) await U.sleep(1000);
+    }
+  }
+
+  /** Essaie les candidats un à un jusqu'à ouvrir la liste, puis invite. */
+  async function traiterCandidats(candidats) {
     const essais = Math.min(candidats.length, 4);
     for (let i = 0; i < essais; i += 1) {
       if (!(await checkpoint())) return false;
@@ -599,6 +687,25 @@ FBAI.engine = (() => {
         });
         await closeDialog(dialog);
         continue;
+      }
+
+      // Une icône de réaction n'ouvre que son onglet : on passe sur « Toutes ».
+      const toutes = D.findAllTab(dialog);
+      if (toutes) {
+        const avantOnglet = D.peopleIn(dialog);
+        await H.click(toutes);
+        // Les personnes affichées doivent avoir changé : juste après le clic, la
+        // liste est encore l'ancienne, ou vide.
+        const chargee = await U.waitFor(
+          () => {
+            const gens = courante() ? D.peopleIn(dialog) : '';
+            return gens && gens !== avantOnglet;
+          },
+          { timeout: 8000, interval: 300 }
+        );
+        if (!chargee) journal('L’onglet « Toutes » n’a pas affiché plus de monde.', decrireDialog(courante()));
+        await attendreContenuStable(courante);
+        if (!courante()) continue;
       }
 
       bilan.listes += 1;
@@ -771,6 +878,7 @@ FBAI.engine = (() => {
     config = { ...DEFAULTS, ...userConfig };
     U.reglerDiviseur(config.diviseurTest);
     bilan = nouveauBilan();
+    statistiquesVues = new Set();
     Object.assign(state, {
       running: true,
       paused: false,
@@ -836,10 +944,17 @@ FBAI.engine = (() => {
       // qui suit le lancement revient à l'inspecter encore vide : c'est ce qui
       // faisait conclure « aucune publication » sur un fil pourtant rempli.
       emit('Attente du chargement du fil…');
-      const pret = await U.waitFor(() => D.findPosts().length > 0, {
-        timeout: 20000,
-        interval: 600,
-      });
+      const chercher = (timeout) =>
+        U.waitFor(() => state.stopRequested || D.findPosts().length > 0, { timeout, interval: 400 });
+      let pret = await chercher(4000);
+      // Les publications sont sous la présentation et les photos de la Page, et
+      // Facebook ne les charge que si l'on descend jusqu'à elles.
+      for (let i = 0; !pret && i < 15; i += 1) {
+        if (!(await checkpoint())) break;
+        await loadMorePosts();
+        pret = await chercher(2000);
+      }
+      if (state.stopRequested) return finish();
       if (!pret) {
         state.error = 'Aucune publication trouvée sur cette page.';
         journal(state.error, etatDeLaPage());
@@ -884,6 +999,16 @@ FBAI.engine = (() => {
         }
 
         barrenScrolls = 0;
+        // Facebook remplit parfois une publication avant celles du dessus : on
+        // descend jusqu'à elle, et une plus récente apparue en route passe avant.
+        if (next.el.getBoundingClientRect().top > window.innerHeight) {
+          const depart = window.scrollY;
+          emit('Descente vers la publication suivante…');
+          await H.scrollBy(window, window.innerHeight * 0.7);
+          signalerDefilement(document);
+          await U.sleep(U.randInt(700, 1300));
+          if (window.scrollY > depart + 5) continue;
+        }
         next.cles.forEach((c) => processed.add(c));
         state.posts += 1;
         emit(`Publication ${state.posts} — ouverture des réactions…`);

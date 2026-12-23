@@ -92,12 +92,20 @@ FBAI.store = (() => {
    * fermeture du navigateur. C'est lui qui permet de comprendre après coup
    * pourquoi une publication n'a rien donné, sans avoir à reproduire le cas.
    */
-  async function appendLog(entree) {
-    const data = await chrome.storage.local.get(LOG_KEY);
-    const journal = data[LOG_KEY] || [];
-    journal.push({ t: new Date().toISOString(), ...entree });
-    if (journal.length > MAX_LOG) journal.splice(0, journal.length - MAX_LOG);
-    await chrome.storage.local.set({ [LOG_KEY]: journal });
+  let ecriture = Promise.resolve();
+
+  /** Une écriture à la fois : deux ajouts simultanés s'écraseraient. */
+  function appendLog(entree) {
+    const ligne = { t: new Date().toISOString(), ...entree };
+    const suivante = ecriture.then(async () => {
+      const data = await chrome.storage.local.get(LOG_KEY);
+      const journal = data[LOG_KEY] || [];
+      journal.push(ligne);
+      if (journal.length > MAX_LOG) journal.splice(0, journal.length - MAX_LOG);
+      await chrome.storage.local.set({ [LOG_KEY]: journal });
+    });
+    ecriture = suivante.catch(() => {});
+    return suivante;
   }
 
   async function getLog() {

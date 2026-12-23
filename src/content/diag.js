@@ -106,6 +106,14 @@ FBAI.diag = (() => {
       const noms = D.findCommenterLinks(post).map((c) => c.name);
       const candidats = D.findReactionsCandidates(post);
 
+      if (D.isCompactPost(post)) {
+        const vues = D.findInsightsButton(post);
+        push(`Publication ${i + 1} — mise en page compacte, passage par les statistiques`);
+        push(vues ? ligne(decrire(vues, noms), '[CLIQUÉ]') : '  Compteur de vues introuvable.');
+        push('');
+        return;
+      }
+
       push(`Publication ${i + 1} — ${candidats.length} candidat(s) pour ouvrir les réactions`);
 
       if (!candidats.length) {

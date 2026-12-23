@@ -290,6 +290,16 @@ L'élément étiqueté « Voir qui a réagi » est une simple barre (`role="tool
 n'ouvre rien. C'est le **nombre** placé à côté qui ouvre la liste complète : il est
 essayé en premier.
 
+### Mise en page compacte (relevée sur la Page réelle le 23 décembre 2026)
+
+Le nombre de réactions est affiché **dans** le bouton « J'aime » : cliquer dessus
+aimerait la publication. L'extension n'y touche jamais. Pour chaque publication
+qui a des réactions, elle clique le compteur de vues, ce qui ouvre ses
+statistiques, puis une icône de « Voir qui a réagi » et l'onglet « Toutes ».
+Elle ferme ensuite la liste et revient au fil, à la hauteur où elle était.
+
+Avec cette mise en page, l'option « commentateurs » n'est pas prise en charge.
+
 ### Où l'extension refuse de travailler
 
 - Sur l'accueil Facebook, les groupes, Watch… : les publications n'y sont pas les

@@ -42,12 +42,22 @@ FBAI.dom = (() => {
   /* ------------------------------------------------------------------ */
 
   /**
+   * Mise en page compacte (relevée sur la Page réelle le 23 décembre 2026) :
+   * « Réagir avec J’aime à la publication de <Page> ». Le nombre de réactions
+   * est DANS ce bouton : cliquer dessus aimerait la publication.
+   */
+  const LIKE_COMPACT =
+    /^(reagir|react|supprimer|modifier|changer|remove|change)\b.*\b(publication de|post by|'s post)\b/;
+  const COMMENT_COMPACT = /^(commenter la publication de|comment on )/;
+
+  /**
    * Bouton qui AIME la publication (déjà utilisé ou non).
    * « J'aime : 22 personnes » contient un chiffre : c'est un bouton de
    * consultation, pas une action.
    */
   function isLikeButton(el) {
     const l = aria(el);
+    if (LIKE_COMPACT.test(l)) return true;
     if (/\d/.test(l) || l.length > 60) return false;
     if (i18n.LIKE_WORDS.includes(texteCourt(el)) || i18n.LIKE_WORDS.includes(l)) return true;
     return (
@@ -61,6 +71,7 @@ FBAI.dom = (() => {
     if (el.getAttribute('aria-disabled') === 'true') return false; // envoi d'un commentaire vide
     if (i18n.COMMENT_WORDS.includes(texteCourt(el))) return true;
     const l = aria(el);
+    if (COMMENT_COMPACT.test(l)) return true;
     if (!l || l.length > 40) return false;
     return i18n.COMMENT_ARIA_PREFIXES.some((p) => l === p || l.startsWith(p + ' '));
   }
@@ -111,6 +122,7 @@ FBAI.dom = (() => {
   function findPosts() {
     const rangees = actionRows();
     const posts = rangees.map((rangee) => {
+      if (estCompacte(rangee)) return blocCompact(rangee, rangees);
       let noeud = rangee;
       for (let i = 0; i < 12 && findReactionsCandidates(noeud, rangee).length === 0; i += 1) {
         const parent = noeud.parentElement;
@@ -128,6 +140,114 @@ FBAI.dom = (() => {
 
   const rangeeDe = (post) => post.__fbaiRangee || actionRows(post)[0] || null;
 
+  /* ------------------------------------------------------------------ */
+  /* Mise en page compacte                                               */
+  /* ------------------------------------------------------------------ */
+
+  const boutonJaimeCompact = (rangee) =>
+    Array.from(rangee.querySelectorAll(BOUTONS)).find((b) => LIKE_COMPACT.test(aria(b))) || null;
+
+  const estCompacte = (rangee) => !!rangee && !!boutonJaimeCompact(rangee);
+
+  /** La publication utilise-t-elle la rangée où le nombre est dans « J'aime » ? */
+  const isCompactPost = (post) => estCompacte(rangeeDe(post));
+
+  /**
+   * Bloc d'une publication compacte : de son en-tête (menu « Actions pour cette
+   * publication ») à sa rangée d'actions. Remonter plus haut engloberait les
+   * titres voisins, et la clé changerait à chaque réaffichage du fil.
+   */
+  function blocCompact(rangee, rangees) {
+    let noeud = rangee;
+    for (let i = 0; i < 25; i += 1) {
+      const menu = Array.from(noeud.querySelectorAll('[aria-label]')).some((el) =>
+        i18n.POST_MENU_PREFIXES.some((p) => aria(el).startsWith(p))
+      );
+      if (menu) break;
+      const parent = noeud.parentElement;
+      if (estUneFrontiere(parent)) break;
+      if (rangees.some((r) => r !== rangee && parent.contains(r))) break;
+      noeud = parent;
+    }
+    noeud.__fbaiRangee = rangee;
+    return noeud;
+  }
+
+  /** Une publication compacte sans réaction n'affiche aucun nombre. */
+  function compactHasReactions(post) {
+    const bouton = boutonJaimeCompact(rangeeDe(post));
+    return !!bouton && /\d/.test(bouton.textContent || '');
+  }
+
+  /**
+   * « 1 572 vues » : ouvre les statistiques de la publication, seul endroit où
+   * cette mise en page donne accès à la liste des réactions.
+   */
+  function findInsightsButton(post) {
+    const rangee = rangeeDe(post);
+    if (!rangee) return null;
+    return (
+      Array.from(rangee.querySelectorAll(BOUTONS)).find(
+        (b) =>
+          isVisible(b) &&
+          !isEngagementAction(b) &&
+          /^\d[\d\s.,]*(k|m)?\s*(vues?|views?)/.test(deburr((b.textContent || '').toLowerCase()).trim())
+      ) || null
+    );
+  }
+
+  /** Icônes « J'aime : 4 personnes » de la barre « Voir qui a réagi ». */
+  function findInsightsReactions() {
+    return Array.from(document.querySelectorAll('[role="toolbar"]'))
+      .filter((barre) => i18n.VIEW_REACTIONS_HINTS.some((h) => aria(barre).includes(h)))
+      .filter((barre) => !barre.closest('[role="dialog"]') && !dansUnCommentaire(barre))
+      .flatMap((barre) => Array.from(barre.querySelectorAll(BOUTONS)))
+      .filter((b) => isVisible(b) && isReactionIconButton(b) && !isEngagementAction(b));
+  }
+
+  /** Onglet « Toutes » s'il n'est pas déjà affiché : une icône n'ouvre que la sienne. */
+  const findAllTab = (dialog) =>
+    Array.from(dialog.querySelectorAll('[role="tab"]')).find(
+      (t) =>
+        isVisible(t) &&
+        t.getAttribute('aria-selected') === 'false' &&
+        i18n.isExactly(text(t), i18n.ALL_TAB)
+    ) || null;
+
+  /** Empreinte des personnes affichées dans une fenêtre ('' si aucune). */
+  const peopleIn = (dialog) =>
+    Array.from(
+      new Set(
+        Array.from(dialog.querySelectorAll('a[href]'))
+          .map((a) => profileIdFromHref(a.getAttribute('href')))
+          .filter(Boolean)
+      )
+    ).join('|');
+
+  /**
+   * Clé d'une publication compacte : sa date complète et sa première phrase, à
+   * défaut ses images. Facebook glisse aussi dans la carte des chaînes sans
+   * espaces, brouillées à chaque affichage : elles sont ignorées.
+   */
+  function clesCompactes(post) {
+    const rangee = rangeeDe(post);
+    const avant = (n) => rangee.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING;
+    let date = '';
+    const marcheur = document.createTreeWalker(post, NodeFilter.SHOW_TEXT);
+    for (let n = marcheur.nextNode(); n; n = marcheur.nextNode()) {
+      const t = n.data.replace(/\s+/g, ' ').trim();
+      if (t.length < 20 || t.split(' ').length < 4 || !avant(n)) continue;
+      if (/\b20\d\d\b.*\d{1,2}:\d\d/.test(t) && t.length < 60) date = date || t;
+      else if (t.length >= 25 && !n.parentElement.closest(BOUTONS)) return [`texte:${date}|${t.slice(0, 120)}`];
+    }
+    if (date) return [`date:${date}`];
+    const images = Array.from(post.querySelectorAll('img[src]'))
+      .filter((img) => avant(img) && img.getBoundingClientRect().width >= 120)
+      .slice(0, 2)
+      .map((img) => img.src.split('?')[0].split('/').pop().slice(-60));
+    return images.length ? [`image:${images.join('|')}`] : [];
+  }
+
   /**
    * Clés d'une publication, pour ne pas la traiter deux fois.
    *
@@ -136,6 +256,10 @@ FBAI.dom = (() => {
    * l'écran. Il suffit qu'UNE clé soit déjà connue.
    */
   function postKeys(post) {
+    if (isCompactPost(post)) {
+      const compactes = clesCompactes(post);
+      if (compactes.length) return compactes;
+    }
     const cles = [];
     let zone = post;
     for (let i = 0; i < 10 && (zone.textContent || '').length < 200; i += 1) {
@@ -600,6 +724,12 @@ FBAI.dom = (() => {
     isCountText,
     findReactionsButton,
     findReactionsCandidates,
+    isCompactPost,
+    compactHasReactions,
+    findInsightsButton,
+    findInsightsReactions,
+    findAllTab,
+    peopleIn,
     isEngagementAction,
     listDialogs,
     currentDialog,

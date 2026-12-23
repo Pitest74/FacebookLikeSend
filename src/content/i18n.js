@@ -154,6 +154,12 @@ FBAI.i18n = {
   /** Fermeture d'une boîte de dialogue. */
   CLOSE_ARIA: ['fermer', 'close'],
 
+  /** Menu « … » en tête d'une publication, dé-accentué. */
+  POST_MENU_PREFIXES: ['actions pour cette publication', 'actions for this post'],
+
+  /** Onglet qui montre toutes les réactions à la fois. */
+  ALL_TAB: ['toutes', 'tous', 'tout', 'all'],
+
   /** Titre / onglets de la fenêtre des réactions. */
   REACTIONS_DIALOG_HINTS: [
     'réactions',

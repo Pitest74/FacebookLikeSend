@@ -138,6 +138,20 @@ const SCENARIOS = {
     ok('4 publications ouvertes', s.ouvertes, suite(4));
     ok('aucun clic interdit', s.interdits, []);
   },
+  async 'mise en page compacte, par les statistiques'(x, ok) {
+    await x.aller('&posts=5&lignes=4&rangee=compacte&sansreaction=1');
+    await x.lancer({ dryRun: true });
+    let s = await x.finir(90);
+    ok('les 4 publications avec réactions, dans l’ordre', s.ouvertes, [0, 2, 3, 4]);
+    ok('test à blanc : 12 prévues, 0 envoyée', [s.invites, s.noms.length], [12, 0]);
+    ok('aucun clic interdit', s.interdits, []);
+    ok('revenu sur la Page', new URL(x.fb.url()).pathname, '/profile.php');
+    ok('arrêt propre', [s.running, s.error, s.failed], [false, null, 0]);
+    await x.lancer({ maxPosts: 1 });
+    s = await x.finir();
+    ok('vrai lancement : 3 envoyées', s.noms.length, 3);
+    ok('toujours aucun clic interdit', s.interdits, []);
+  },
   async 'compteur en toutes lettres'(x, ok) {
     await x.aller('&posts=4&compteur=phrase');
     await x.lancer();
@@ -208,7 +222,9 @@ const SCENARIOS = {
     await x.fb.waitForTimeout(800);
     const s = await x.finir();
     ok('personne invité deux fois', s.noms.length, new Set(s.noms).size);
-    ok('toutes les personnes invitées', s.noms.length, 12);
+    // Le rechargement remet __INVITES à zéro : on compte aussi ceux d'avant.
+    ok('toutes les personnes invitées',
+      await x.fb.evaluate(() => JSON.parse(sessionStorage.getItem('dejaInvite')).length), 12);
   },
   async 'autres mises en page, volet de notifications ouvert'(x, ok) {
     await x.aller('&replique=ancienne');
@@ -296,7 +312,10 @@ async function jouer(nom) {
   const file = Object.keys(SCENARIOS).filter((n) => !process.argv[2] || n.includes(process.argv[2]));
   let echecs = 0;
   const ouvrier = async () => {
-    while (file.length) echecs += await jouer(file.shift());
+    while (file.length) {
+      const n = await jouer(file.shift());
+      echecs += n; // après l’attente : sinon les ouvriers s’écrasent leur total
+    }
   };
   await Promise.all([ouvrier(), ouvrier(), ouvrier()]);
   console.log(echecs ? `\n${echecs} échec(s).` : '\nTous les tests passent.');

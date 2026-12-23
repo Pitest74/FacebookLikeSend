@@ -15,6 +15,12 @@
   Paramètres d'URL :
    mode=page|perso     perso : « Ajouter » au lieu de « Inviter »
    rangee=texte|icones icones : J'aime / Commenter / Partager sans aucun texte
+   rangee=compacte  relevé réel du 23 décembre 2026 : le nombre est DANS le bouton
+     « J'aime » ; la liste ne s'ouvre que depuis les statistiques (« 1 572 vues »),
+     et le fil est reconstruit depuis le haut au retour ; les publications sont
+     loin sous la présentation et n'arrivent que si l'on descend ; la première
+     reste vide tant qu'elle n'approche pas de l'écran, après les suivantes
+   sansreaction=N  la publication N n'a aucune réaction (rangee=compacte)
    compteur=nombre|phrase  phrase : « Toutes les réactions : 28 »
    posts=N  lignes=N  limite=N (invitations acceptées avant refus)
    io=1  le fil ne se charge que si l'onglet est affiché (IntersectionObserver)
@@ -72,7 +78,71 @@ function action(nom, aria, n, i) {
   return `<div role="button" tabindex="0" aria-label="${aria}" data-interdit="${nom} #${i}">${contenu}</div>`;
 }
 
+/* --- Mise en page compacte ------------------------------------------ */
+const PAGE = 'Les Pépites du Chablais';
+const SANS = P.has('sansreaction') ? +P.get('sansreaction') : -1;
+const barreCompacte = (i, fin) => {
+  const n = i === SANS ? '' : `<span>${LIGNES}</span>`;
+  return `<div class="ligne">
+    <div><div role="button" tabindex="0" aria-label="Réagir avec J’aime à la publication de ${PAGE}" data-interdit="J’aime #${i}"><i class="ic"></i>${n}</div>
+      <div role="button" tabindex="0" aria-haspopup="dialog" aria-label="Réagir à la publication de ${PAGE}" data-interdit="Réagir #${i}"><i class="ic"></i></div></div>
+    <div><div role="button" tabindex="0" aria-label="Commenter la publication de ${PAGE}" data-interdit="Commenter #${i}"><i class="ic"></i><span>2</span></div></div>
+    <div><div role="button" tabindex="0" aria-label="Partager la publication de ${PAGE}" data-interdit="Partager #${i}"><i class="ic"></i></div></div>
+    ${fin}</div>`;
+};
+const armer = (b) => b.querySelectorAll('[data-interdit]').forEach((x) => x.addEventListener('click', interdit(x.dataset.interdit)));
+
+function publicationCompacte(i) {
+  const b = document.createElement('div');
+  b.className = 'bloc';
+  b.innerHTML = `
+    <div class="ligne"><div><span>${PAGE}</span> <a href="#">${i + 1} h</a></div>
+      <div role="button" tabindex="0" aria-label="Actions pour cette publication de ${PAGE}">…</div></div>
+    <div>Texte de la publication compacte numéro ${i + 1}… <div role="button" tabindex="0">En voir plus</div></div>
+    <div class="media"></div>
+    ${barreCompacte(i, `<div><div role="button" tabindex="0" data-vues><div class="cache">1 572 vues</div><div aria-hidden="true">1,6 K</div></div></div>`)}
+    <div class="ligne"><div role="textbox" contenteditable="true">Commenter en tant que ${PAGE}</div></div>`;
+  armer(b);
+  b.querySelector('[data-vues]').addEventListener('click', () => {
+    history.pushState({}, '', `/content/insights/?content_id=${i}`);
+    statistiques(i);
+  });
+  fil.appendChild(b);
+  if (i === 0) {
+    const contenu = Array.from(b.childNodes);
+    const hauteur = b.offsetHeight;
+    b.replaceChildren();
+    b.style.height = `${hauteur}px`;
+    const remplir = () => {
+      if (b.isConnected && b.getBoundingClientRect().top > innerHeight * 0.9) return;
+      removeEventListener('scroll', remplir);
+      b.replaceChildren(...contenu);
+    };
+    addEventListener('scroll', remplir);
+  }
+}
+
+function statistiques(i) {
+  vue += 1;
+  encours = true;
+  fil.innerHTML = '';
+  scrollTo(0, 0);
+  setTimeout(() => {
+    fil.innerHTML = `<h1>Statistiques de la publication</h1><div class="bloc"><div class="media"></div>
+      ${barreCompacte(i, `<span role="toolbar" aria-label="Voir qui a réagi">
+        <div role="button" tabindex="0" aria-label="J’aime : 1 personne" data-ouvre><img class="r" src="${PX}" alt=""></div>
+        <div role="button" tabindex="0" aria-label="J’adore : ${LIGNES - 1} personnes" data-ouvre><img class="r" src="${PX}" alt=""></div></span>`)}
+      <div class="com" role="article" aria-label="Commentaire de Michèle"><div role="button" tabindex="0" aria-label="J’aime" data-interdit="J’aime du commentaire"><i class="ic"></i></div></div></div>`;
+    armer(fil);
+    fil.querySelectorAll('[data-ouvre]').forEach((x) => x.addEventListener('click', () => ouvrir(i)));
+  }, 700);
+}
+if (RANGEE === 'compacte') addEventListener('popstate', () => {
+  fil.innerHTML = ''; vue += 1; faits = 0; encours = false; scrollTo(0, 0);
+});
+
 function publication(i) {
+  if (RANGEE === 'compacte') { publicationCompacte(i); return; }
   const total = LIGNES;
   const b = document.createElement('div');
   b.className = 'bloc';
@@ -124,16 +194,22 @@ function publication(i) {
 }
 
 /* Le fil se charge par trois, 900 ms après l'approche du bas. */
-let faits = 0, encours = false;
+let faits = 0, encours = false, vue = 0;
 function charger() {
   if (encours || faits >= NB) return;
   encours = true;
+  const ici = vue;
   setTimeout(() => {
+    if (ici !== vue) return; // le fil a été quitté entre-temps
     for (let k = 0; k < 3 && faits < NB; k++) publication(faits++);
     encours = false;
-  }, faits ? 900 : 400);
+  }, RANGEE === 'compacte' ? 150 : faits ? 900 : 400);
 }
-charger();
+if (RANGEE === 'compacte') {
+  const presentation = document.createElement('div');
+  presentation.style.height = '2400px';
+  fil.before(presentation);
+} else charger();
 if (P.get('io')) {
   const fin = document.body.appendChild(document.createElement('div'));
   fin.style.height = '10px';
@@ -186,6 +262,23 @@ function ouvrir(i) {
       <div role="button" tabindex="0" aria-label="Fermer" class="pill"><i class="ic"></i></div></div><div class="liste"></div></div>`;
     voile.querySelector('[aria-label=Fermer]').addEventListener('click', () => { voile.remove(); voile = null; });
     const liste = voile.querySelector('.liste');
+    if (RANGEE === 'compacte') {
+      // L'icône n'ouvre que son onglet : une seule personne, déjà abonnée.
+      const tous = voile.querySelector('[role=tab]');
+      const seul = tous.cloneNode(true);
+      seul.textContent = '1';
+      tous.after(seul);
+      tous.setAttribute('aria-selected', 'false');
+      seul.setAttribute('aria-selected', 'true');
+      liste.appendChild(personne(i, 0));
+      tous.addEventListener('click', () => {
+        tous.setAttribute('aria-selected', 'true');
+        seul.setAttribute('aria-selected', 'false');
+        liste.innerHTML = '';
+        setTimeout(() => { for (let k = 0; k < LIGNES; k++) liste.appendChild(personne(i, k)); }, 400);
+      });
+      return;
+    }
     let n = 0, c = false;
     const lot = () => { for (let k = 0; k < 10 && n < LIGNES; k++) liste.appendChild(personne(i, n++)); };
     lot();

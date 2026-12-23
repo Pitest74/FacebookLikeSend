@@ -205,6 +205,44 @@ check(
   ['u:sophie.bernard', 'id:777']
 );
 
+/* --- 3 bis. Mise en page compacte (relevé réel, 23 décembre 2026) --- */
+
+const compacte = (texte, heure, n = '6', vues = '1 572 vues') => `
+  <div class="carte">
+    <div>${heure}<div role="button" aria-label="Actions pour cette publication de Ma Page 74">…</div></div>
+    <p>${texte}</p>
+    <div class="barre">
+      <div><div role="button" aria-label="Réagir avec J’aime à la publication de Ma Page 74">${n}</div>
+        <div role="button" aria-label="Réagir à la publication de Ma Page 74"></div></div>
+      <div><div role="button" aria-label="Commenter la publication de Ma Page 74">2</div></div>
+      <div><div role="button">${vues}</div></div>
+    </div>
+  </div>`;
+const TITRES = '<div>Ce ne sera visible que si vous épinglez quelque chose.</div>';
+window.document.body.innerHTML = TITRES + compacte(JOUR1, '1 h') + compacte(JOUR2, '2 h', '');
+let compacts = D.findPosts();
+check('publications compactes trouvées', compacts.map(D.isCompactPost), [true, true]);
+check('bloc limité à la carte', compacts.map((p) => p.className), ['carte', 'carte']);
+check('réactions présentes ou non', compacts.map(D.compactHasReactions), [true, false]);
+check('« J’aime » avec un nombre reste une action interdite',
+  Array.from(window.document.querySelectorAll('[aria-label^="Réagir"], [aria-label^="Commenter"]')).every(D.isEngagementAction), true);
+check('compteur de vues trouvé', D.findInsightsButton(compacts[0]).textContent, '1 572 vues');
+check('clés distinctes', D.postKeys(compacts[0])[0] === D.postKeys(compacts[1])[0], false);
+const cleAvant = D.postKeys(compacts[0]);
+window.document.body.innerHTML = TITRES + compacte(JOUR1, '3 h', '9', '2 K vues');
+check('clé stable quand le fil est reconstruit', D.postKeys(D.findPosts()[0]), cleAvant);
+
+window.document.body.innerHTML = `
+  <span role="toolbar" aria-label="Voir qui a réagi"><div role="button" aria-label="J’aime : 4 personnes"></div></span>
+  <div role="button" aria-label="J’aime"></div>
+  <div role="dialog"><div role="tab" aria-selected="false">Toutes</div><div role="tab" aria-selected="true">4</div></div>`;
+check('icônes de consultation, jamais « J’aime »',
+  D.findInsightsReactions().map((b) => b.getAttribute('aria-label')), ['J’aime : 4 personnes']);
+const fenetre = window.document.querySelector('[role="dialog"]');
+check('onglet « Toutes » à ouvrir', D.findAllTab(fenetre)?.textContent, 'Toutes');
+fenetre.firstChild.setAttribute('aria-selected', 'true');
+check('onglet « Toutes » déjà affiché', D.findAllTab(fenetre), null);
+
 /* --- 4. Détection de blocage ------------------------------------- */
 
 window.document.body.innerHTML = '<div>Vous allez trop vite, réessayez plus tard</div>';
